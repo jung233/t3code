@@ -14,6 +14,70 @@ concurrency:
   group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  device-qa:
+    name: Package the test-only Android instrumentation
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[device-qa]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/device-qa
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Compile a headless check against the released binding
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+        working-directory: scripts/device-qa
+        run: |
+          set -euo pipefail
+          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[device-qa\] ([0-9]+)$/\1/p')"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e '.head_branch=="meshdesk" and .conclusion=="success"'
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n mesh-android
+          unset GH_TOKEN
+          unzip -p mesh.aar classes.jar > binding.jar
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          sdk="$ANDROID_HOME/platforms/android-36/android.jar"
+          echo "SDK_TOOLS=$tools" >> "$GITHUB_ENV"
+          mkdir classes dex
+          javac --release 11 -d classes -classpath "$sdk:binding.jar" NetworkCheck.java
+          jar cf tests.jar -C classes .
+          "$tools/d8" --lib "$sdk" --classpath binding.jar --min-api 26 --output dex tests.jar
+          "$tools/aapt2" link --manifest AndroidManifest.xml -I "$sdk" -o test.apk
+          (cd dex && zip -0q ../test.apk classes.dex)
+          "$tools/zipalign" -f 4 test.apk aligned.apk
+      - name: Sign for the matching T3 Code test target
+        working-directory: scripts/device-qa
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          store="$RUNNER_TEMP/instrumentation.p12"
+          trap 'rm -f "$store"' EXIT
+          (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$store")
+          "$SDK_TOOLS/apksigner" sign --ks-type PKCS12 --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out device-check.apk aligned.apk
+          "$SDK_TOOLS/apksigner" verify --print-certs device-check.apk | grep -F '41a39f8d8eee194742baa779930a90a9b42fe6edea6b6a33d155e6f8e1aafc0f'
+          sha256sum device-check.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-instrumentation
+          retention-days: 1
+          path: scripts/device-qa/device-check.apk
+          if-no-files-found: error
+
   android-native-check:
     name: Exercise the Android binding on the emulator's native ABI
     if: contains(github.event.head_commit.message, '[native-android]') || contains(github.event.head_commit.message, '[test-base]')
@@ -296,7 +360,7 @@ jobs:
         run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
 
   core:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]') && !contains(github.event.head_commit.message, '[device-qa]')"
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -372,7 +436,7 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]') && !contains(github.event.head_commit.message, '[device-qa]')"
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
