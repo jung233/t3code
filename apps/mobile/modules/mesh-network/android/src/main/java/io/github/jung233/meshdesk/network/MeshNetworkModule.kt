@@ -5,11 +5,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.net.Network
+import android.net.LinkProperties
+import android.net.ConnectivityManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
@@ -45,6 +49,42 @@ private object MeshRoute {
   @Volatile private var failure: String? = null
   private val worker = Executors.newSingleThreadScheduledExecutor()
   private var suspendTask: ScheduledFuture<*>? = null
+  private val connectivity get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+  private var watching = false
+  private val changes = object : ConnectivityManager.NetworkCallback() {
+    override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = refresh()
+    override fun onLost(network: Network) = refresh()
+    private fun refresh() {
+      worker.execute { if (enabled && started) runCatching { interfaces() } }
+    }
+  }
+
+  private fun interfaces() {
+    val properties = connectivity.activeNetwork?.let { connectivity.getLinkProperties(it) }
+    val rows = JSONArray()
+    val networks = NetworkInterface.getNetworkInterfaces()
+    while (networks != null && networks.hasMoreElements()) {
+      val iface = networks.nextElement()
+      runCatching {
+        if (iface.isUp) {
+          val addresses = JSONArray()
+          for (address in iface.interfaceAddresses) {
+            val ip = address.address.hostAddress?.substringBefore('%') ?: continue
+            addresses.put(ip + "/" + address.networkPrefixLength)
+          }
+          rows.put(JSONObject().put("name", iface.name).put("index", iface.index)
+            .put("mtu", iface.mtu).put("loopback", iface.isLoopback).put("addresses", addresses))
+        }
+      }
+    }
+    val gateway = properties?.routes?.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress
+    Mesh.setInterfaces(rows.toString(), properties?.interfaceName.orEmpty(), gateway.orEmpty())
+  }
+
+  private fun stopWatching() {
+    if (watching) runCatching { connectivity.unregisterNetworkCallback(changes) }
+    watching = false
+  }
 
   fun initialize(app: Context) {
     context = app
@@ -71,8 +111,13 @@ private object MeshRoute {
   @Synchronized private fun start() {
     if (!enabled) return
     try {
+      go.Seq.setContext(context)
+      interfaces()
       Mesh.start(directory.absolutePath, JSONArray(hosts.sorted()).toString())
       started = true
+      if (!watching) {
+        watching = runCatching { connectivity.registerDefaultNetworkCallback(changes) }.isSuccess
+      }
       failure = null
     } catch (e: Exception) {
       failure = "Check the private network or retry sign-in."
@@ -80,6 +125,7 @@ private object MeshRoute {
   }
 
   @Synchronized private fun stop() {
+    stopWatching()
     if (started) {
       started = false
       Mesh.stop()
@@ -119,6 +165,7 @@ private object MeshRoute {
   }
 
   @Synchronized fun logout() {
+    stopWatching()
     enabled = false
     hosts = emptySet()
     prefs.edit().clear().apply()

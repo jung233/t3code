@@ -65,7 +65,7 @@ func Start(dir, hostsJSON string) error {
 	shutdown(false)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &client{ctx: ctx, cancel: cancel, hosts: hosts, status: state{Phase: "starting"}}
-	s, err := node.New(filepath.Join(dir, "node"), "meshdesk-mobile", func(link string) {
+	s, err := node.New(filepath.Join(dir, "node"), "t3code-233-phone", func(link string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if current == c && c.status.Phase != "online" {

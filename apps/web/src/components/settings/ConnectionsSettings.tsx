@@ -905,7 +905,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     meshBridge && mesh?.enabled && mesh.phase === "online" && mesh.url
       ? {
           id: "meshdesk-embedded:" + mesh.url,
-          provider: { id: "meshdesk", label: "Meshdesk", kind: "private-network", isAddon: false },
+          provider: { id: "meshdesk", label: "Tailscale · 233", kind: "private-network", isAddon: false },
           label: gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
           wsBaseUrl: mesh.url.replace(/^https:/u, "wss:"),

@@ -176,7 +176,7 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 			}
 			g.Unlock()
 			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, "Approve this device in Meshdesk on the host, then retry.", http.StatusForbidden)
+			http.Error(w, "Approve this device in Sharing & access on the host, then retry.", http.StatusForbidden)
 			return
 		}
 		g.conns[conn] = id
@@ -240,7 +240,7 @@ func main() {
 	if err := g.load(); err != nil {
 		os.Exit(3)
 	}
-	s, err := node.New(filepath.Join(*dir, "node"), "meshdesk-host", func(link string) {
+	s, err := node.New(filepath.Join(*dir, "node"), "t3code-233-host", func(link string) {
 		g.Lock()
 		defer g.Unlock()
 		if g.state.Phase != "online" {
