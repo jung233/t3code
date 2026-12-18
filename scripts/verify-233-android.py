@@ -71,7 +71,7 @@ def expose_arm64_libraries(apk):
     print("Staged original ARM64 libraries for the translated emulator", flush=True)
 
 
-def pair_on_private_network(directory, nodes):
+def pair_on_private_network(directory, nodes, activity):
     code = next((text_of(n) for n in nodes if re.fullmatch(r"[0-9A-F]{8}", text_of(n))), "")
     if not code:
         raise RuntimeError("Missing device code on Android")
@@ -112,7 +112,20 @@ def pair_on_private_network(directory, nodes):
         time.sleep(2)
         if (directory / "websocket").exists():
             print("Verified the app opened an authenticated WebSocket to T3", flush=True)
-            return
+            # A cold launch exercises Android Keystore, the saved route and session restoration.
+            adb("shell", "am", "force-stop", APP)
+            (directory / "websocket").unlink()
+            adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
+                "android.intent.category.LAUNCHER", "-n", activity, timeout=90)
+            reconnect = time.monotonic() + 100
+            while time.monotonic() < reconnect:
+                time.sleep(2)
+                if (directory / "websocket").exists():
+                    print("Verified Android restored its node, approval and session after a cold start", flush=True)
+                    return
+                if not adb("shell", "pidof", APP):
+                    raise RuntimeError("Android process stopped while restoring the session")
+            raise RuntimeError("Paired Android app failed to reconnect after a cold start")
         try:
             nodes = screen()
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -169,7 +182,7 @@ def verify():
             tap(next(n for n in nodes if text_of(n) == "Wait"))
             continue
         if activated and os.getenv("T3_PAIR_DIR") and any(label.startswith("Connected. Scan") for label in labels):
-            pair_on_private_network(Path(os.environ["T3_PAIR_DIR"]), nodes)
+            pair_on_private_network(Path(os.environ["T3_PAIR_DIR"]), nodes, activity)
             return
         if activated and not os.getenv("T3_PAIR_DIR") and any("Sign in to Tailscale" in label for label in labels):
             print("Verified native module, private node startup and sign-in prompt.", flush=True)
