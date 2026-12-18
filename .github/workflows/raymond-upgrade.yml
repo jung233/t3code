@@ -1,4 +1,4 @@
-name: Verify a published desktop upgrade
+name: Verify published desktop and Android upgrades
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +11,69 @@ on:
 permissions:
   contents: read
 jobs:
+  android:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: ${{ inputs.base }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - name: Verify the published APKs and the Android feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: jung233/t3code
+        run: |
+          set -euo pipefail
+          for v in "$BASE" "$TARGET"; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{8}\.[0-9]+)?-raymond-branch$ ]]
+          done
+          track=latest
+          if [[ "$TARGET" == *-nightly.* ]]; then track=nightly; fi
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/android-$track.json?run=$GITHUB_RUN_ID" > manifest.json
+          jq -e --arg version "$TARGET" '.version == $version' manifest.json
+          fetch() {
+            local tag="$1" version="$2" sha="$3"
+            local apk="T3-Code-$version-android-arm64-v8a.apk"
+            gh release download "$tag" --pattern "$apk"
+            echo "$sha  $apk" | sha256sum -c -
+          }
+          fetch v0.1.17-nightly.20261218.2-233 2.6.2-233 c79b028e336e43241ab231d0488d82053251fb02461a95c740f04266f3361833
+          digest=$(gh release view "v$BASE" --json assets --jq '.assets[] | select(.name | endswith(".apk")) | .digest')
+          fetch "v$BASE" "$BASE" "${digest#sha256:}"
+          fetch "v$TARGET" "$TARGET" "$(jq -r .sha256 manifest.json)"
+          test "$(stat -c %s "T3-Code-$TARGET-android-arm64-v8a.apk")" = "$(jq -r .size manifest.json)"
+      - name: Install 233 and both signed branch releases over the existing Android package
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-34;google_apis;x86_64"
+          "$tools/sdkmanager" "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log"
+          echo no | "$tools/avdmanager" create avd --name updatecheck --package "$image" --device pixel_6 --force
+          ini="$(find "$ANDROID_AVD_HOME" "$HOME" -name updatecheck.ini -type f -print -quit)"
+          test -n "$ini"
+          export ANDROID_AVD_HOME="$(dirname "$ini")"
+          adb start-server
+          emulator -avd updatecheck -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
+          identity=""
+          for v in 2.6.2-233 "$BASE" "$TARGET"; do
+            adb install -r "T3-Code-$v-android-arm64-v8a.apk"
+            adb shell dumpsys package com.t3tools.t3code > package.txt
+            grep -F "versionName=$v" package.txt
+            current=$(grep -m 1 'firstInstallTime=' package.txt)
+            if [ -z "$identity" ]; then identity="$current"; fi
+            test "$current" = "$identity"
+          done
+          grep -F "versionCode=$(jq -r .versionCode manifest.json) " package.txt
+          echo "Verified the Android package identity, signed in-place upgrades and current feed."
+
   upgrade:
     if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
     runs-on: windows-2025
