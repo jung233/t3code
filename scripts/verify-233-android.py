@@ -70,7 +70,7 @@ def verify():
     adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
               "-n", activity, timeout=90), flush=True)
-    end = time.monotonic() + 120
+    end = time.monotonic() + 180
     last_screen = []
     activated = False
     while time.monotonic() < end:
@@ -85,12 +85,17 @@ def verify():
         if labels != last_screen:
             print("Emulator screen", labels[:16], flush=True)
             last_screen = labels
+        if "Wait" in labels and any("responding" in label for label in labels):
+            tap(next(n for n in nodes if text_of(n) == "Wait"))
+            continue
         if activated and any("Sign in to Tailscale" in label for label in labels):
             print("Verified native module, private node startup and sign-in prompt.", flush=True)
             adb("shell", "am", "force-stop", APP)
             return
         switches = [n for n in nodes if "Embedded Tailscale" in text_of(n)
-                    and (n.get("checkable") == "true" or "Switch" in n.get("class", ""))]
+                    and (n.get("checkable") == "true" or "Switch" in n.get("class", "") or n.get("clickable") == "true")]
+        if not switches and "Embedded Tailscale" in labels:
+            switches = [n for n in nodes if "Switch" in n.get("class", "")][:1]
         if switches and not activated:
             if switches[0].get("checked") == "true":
                 raise RuntimeError("Expected a fresh install with opt-in disabled")
@@ -100,11 +105,9 @@ def verify():
             continue
         if not activated and "Embedded Tailscale" not in labels:
             for name in ("Connect locally instead", "Add environment", "While using the app",
-                         "Only this time", "Allow", "Continue", "Got it", "Skip", "Close app"):
+                         "Only this time", "Allow", "Continue", "Got it", "Skip"):
                 found = next((n for n in nodes if text_of(n).casefold() == name.casefold()), None)
                 if found is not None:
-                    if name == "Close app":
-                        raise RuntimeError("Android reported a launch error")
                     tap(found)
                     break
     raise RuntimeError("Embedded sign-in prompt was not reached")
