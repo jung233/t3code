@@ -5,7 +5,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   AuthAccessReadScope,
@@ -20,6 +20,8 @@ import {
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
+  type MeshStatus,
+  type MeshCommand,
   type DesktopWslState,
   EnvironmentId,
   resolveEnvironmentMachineKind,
@@ -453,6 +455,43 @@ function ConnectionsSettingsContent({
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
+  const [mesh, setMesh] = useState<MeshStatus | null>(null);
+  const [meshError, setMeshError] = useState("");
+  const [meshBusy, setMeshBusy] = useState(false);
+  const meshBridge = showsAccess && canManageLocalBackend ? desktopBridge?.meshCommand : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- New node requests originate in the native helper.
+  useEffect(() => {
+    if (!meshBridge) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = async () => {
+      try {
+        const result = await meshBridge({ action: "status" });
+        if (disposed) return;
+        setMesh(result);
+        if (result.enabled) timer = setTimeout(refresh, 2000);
+      } catch {
+        if (!disposed) setMesh(null);
+      }
+    };
+    void refresh();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [meshBridge, mesh?.enabled]);
+  const changeMesh = async (cmd: MeshCommand) => {
+    if (!meshBridge || meshBusy) return;
+    setMeshBusy(true);
+    setMeshError("");
+    try {
+      setMesh(await meshBridge(cmd));
+    } catch (error) {
+      setMeshError(error instanceof Error ? error.message : gt`Check embedded Tailscale settings.`);
+    } finally {
+      setMeshBusy(false);
+    }
+  };
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
       ? authEnvironment.accessChanges({
@@ -862,14 +901,32 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
-  const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
-    ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
-    : visibleDesktopNetworkAdvertisedEndpoints;
+  const meshEndpoint: AdvertisedEndpoint | null =
+    meshBridge && mesh?.enabled && mesh.phase === "online" && mesh.url
+      ? {
+          id: "meshdesk-embedded:" + mesh.url,
+          provider: { id: "meshdesk", label: "Meshdesk", kind: "private-network", isAddon: false },
+          label: gt`Embedded Tailscale`,
+          httpBaseUrl: mesh.url,
+          wsBaseUrl: mesh.url.replace(/^https:/u, "wss:"),
+          source: "desktop-core",
+          reachability: "private-network",
+          compatibility: { hostedHttpsApp: "compatible", desktopApp: "compatible" },
+          status: "available",
+          isDefault: true,
+        }
+      : null;
+  const visibleDesktopAdvertisedEndpoints = [
+    ...(meshEndpoint ? [meshEndpoint] : []),
+    ...visibleDesktopNetworkAdvertisedEndpoints,
+    ...(tailscaleHttpsEndpoint && !mesh?.enabled ? [tailscaleHttpsEndpoint] : []),
+  ];
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
   const defaultDesktopAdvertisedEndpoint =
+    meshEndpoint ??
     defaultDesktopNetworkAdvertisedEndpoint ??
     selectPairingEndpoint(
       tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
@@ -1172,7 +1229,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       control={
         <Switch
           checked={tailscaleEnabled}
-          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !tailscaleHttpsEndpoint)}
+          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && (mesh?.enabled || !tailscaleHttpsEndpoint))}
           onCheckedChange={(checked) => {
             if (!checked) handleStartTailscaleServeDisable();
             else if (tailscaleHttpsEndpoint) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
@@ -1431,6 +1488,48 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
+                {mesh && mesh.phase !== "unavailable" ? (
+                  <>
+                    <SettingsRow
+                      title={gt`Embedded Tailscale`}
+                      description={
+                        mesh.error || meshError || (tailscaleEnabled
+                          ? gt`Turn off Tailscale HTTPS to switch to the embedded node.`
+                          : mesh.phase === "online" ? mesh.url
+                          : mesh.phase === "login" ? gt`Sign in to your existing tailnet.`
+                          : mesh.enabled ? gt`Connecting…` : gt`Use a private node just for this app.`)
+                      }
+                      control={<Switch
+                        aria-label={gt`Embedded Tailscale`}
+                        checked={mesh.enabled}
+                        disabled={meshBusy || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
+                        onCheckedChange={(checked) => void changeMesh({ action: checked ? "enable" : "disable" })}
+                      />}
+                    />
+                    {mesh.enabled ? (
+                      <SettingsRow
+                        title={gt`Device access`}
+                        description={gt`Create a pairing link under Authorized clients. Scan it on your phone and approve the device here.`}
+                        control={<div className="flex flex-wrap gap-2">
+                          {mesh.loginUrl ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "login" })}>{gt`Sign in`}</Button> : null}
+                          {mesh.phase === "error" ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "enable" })}>{gt`Retry`}</Button> : null}
+                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: "logout" })}>{gt`Sign out`}</Button>
+                        </div>}
+                      />
+                    ) : null}
+                    {mesh.peers.map((peer) =>
+                      <SettingsRow
+                        key={peer.id}
+                        title={peer.name}
+                        description={peer.code + " · " + (peer.allowed ? gt`Approved` : gt`Pending approval`)}
+                        control={<div className="flex gap-2">
+                          {!peer.allowed ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "approve", id: peer.id })}>{gt`Approve`}</Button> : null}
+                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: peer.allowed ? "revoke" : "deny", id: peer.id })}>{peer.allowed ? gt`Revoke` : gt`Deny`}</Button>
+                        </div>}
+                      />,
+                    )}
+                  </>
+                ) : null}
                 {renderTailscaleRow()}
                 {renderWslRow()}
               </>

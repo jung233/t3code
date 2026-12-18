@@ -34,9 +34,7 @@ jobs:
       - name: Resolve pinned libraries
         run: |
           go version
-          go mod tidy
-          go get golang.org/x/mobile/bind@$MOBILE_VERSION
-          go mod download all
+          go mod download
           go mod verify
           gofmt -w ./cmd ./internal ./mobile
       - name: Compile embedded Windows host
@@ -70,3 +68,180 @@ jobs:
             packages/mesh/go.mod
             packages/mesh/go.sum
             packages/mesh/**/*.go
+
+  windows:
+    name: Build Meshdesk Windows x64
+    needs: [core]
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git config core.autocrlf false
+          git config core.longpaths true
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Download mesh host
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mesh-windows
+          path: mesh-windows
+
+      - name: Install Python image tooling
+        run: python -m pip install --disable-pip-version-check Pillow
+
+      - name: Apply unofficial Meshdesk branding
+        run: python scripts/mesh-brand.py
+
+      - name: Stage mesh host for Windows packaging
+        run: python scripts/mesh-windows-prepare.py mesh-windows/mesh-host.exe
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build NSIS installer
+        shell: bash
+        run: vp run dist:desktop:win:x64 --output-dir "$GITHUB_WORKSPACE/release" --verbose
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: Build Android installer
+    needs: [core]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Setup Python
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install branding image dependency
+        run: python -m pip install --disable-pip-version-check Pillow
+
+      - name: Apply Mesh branding
+        run: python scripts/mesh-brand.py
+
+      - name: Download mesh Android library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mesh-android
+          path: ${{ runner.temp }}/mesh-android
+
+      - name: Stage mesh Android library
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/mesh-android/mesh.aar"
+          cp "$RUNNER_TEMP/mesh-android/mesh.aar" apps/mobile/mesh.aar
+          dest=apps/mobile/modules/mesh-network/android
+          mkdir -p "$dest/libs" "$dest/src/main/jniLibs/arm64-v8a"
+          unzip -p apps/mobile/mesh.aar classes.jar > "$dest/libs/mesh.jar"
+          unzip -p apps/mobile/mesh.aar jni/arm64-v8a/libgojni.so > "$dest/src/main/jniLibs/arm64-v8a/libgojni.so"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/mobile...
+
+      - name: Expose pnpm
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+
+      - name: Generate Android project
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --clean --platform android --no-install
+
+      - name: Build self-contained Release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a
+
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Set the ANDROID_KEYSTORE_BASE64 repository secret}"
+          : "${ANDROID_STORE_PASSWORD:?Set the ANDROID_STORE_PASSWORD repository secret}"
+          : "${ANDROID_KEY_PASSWORD:?Set the ANDROID_KEY_PASSWORD repository secret}"
+          : "${ANDROID_KEY_ALIAS:?Set the ANDROID_KEY_ALIAS repository secret}"
+
+          apk="$GITHUB_WORKSPACE/apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
+          apksigner="$build_tools/apksigner"
+          keystore="$RUNNER_TEMP/android-installer.jks"
+          signed_apk="$RUNNER_TEMP/meshdesk-android-arm64-v8a.apk"
+          trap 'rm -f "$keystore"' EXIT
+
+          test -s "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          test -x "$apksigner"
+          (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore")
+          "$apksigner" sign \
+            --ks-type PKCS12 \
+            --ks "$keystore" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_STORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$signed_apk" \
+            "$apk"
+          "$apksigner" verify --verbose --print-certs "$signed_apk"
+
+      - name: Upload Android installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-installer
+          path: ${{ runner.temp }}/meshdesk-android-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14

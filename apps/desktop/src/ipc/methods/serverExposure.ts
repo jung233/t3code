@@ -1,5 +1,7 @@
 import {
   AdvertisedEndpoint,
+  MeshCommand,
+  MeshStatus,
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
 } from "@t3tools/contracts";
@@ -10,6 +12,18 @@ import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import * as MeshHost from "../../backend/MeshHost.ts";
+
+export const meshCommand = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.MESH_COMMAND_CHANNEL,
+  payload: MeshCommand,
+  result: MeshStatus,
+  handler: Effect.fn("desktop.ipc.meshCommand")(function* (input) {
+    const exposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const config = yield* exposure.backendConfig;
+    return yield* Effect.tryPromise(() => MeshHost.command(input, config.tailscaleServeEnabled));
+  }),
+});
 
 const SetTailscaleServeEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
@@ -46,6 +60,9 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
   payload: SetTailscaleServeEnabledInput,
   result: DesktopServerExposureStateSchema,
   handler: Effect.fn("desktop.ipc.serverExposure.setTailscaleServeEnabled")(function* (input) {
+    if (input.enabled && MeshHost.enabled()) {
+      return yield* Effect.fail(new Error("Turn off Embedded Tailscale first."));
+    }
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const change = yield* serverExposure.setTailscaleServeEnabled(input);
