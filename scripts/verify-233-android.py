@@ -63,6 +63,69 @@ def expose_arm64_libraries(apk):
     print("Staged original ARM64 libraries for the translated emulator", flush=True)
 
 
+def pair_on_private_network(directory, nodes):
+    code = next((text_of(n) for n in nodes if re.fullmatch(r"[0-9A-F]{8}", text_of(n))), "")
+    if not code:
+        raise RuntimeError("Missing device code on Android")
+    host = (directory / "origin").read_text()
+    token = (directory / "credential").read_text()
+    if not re.fullmatch(r"http://[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid", host):
+        raise RuntimeError("Unexpected host origin")
+    print("Verified Android device code and private origin format", flush=True)
+
+    def submit():
+        actions = [n for n in screen() if text_of(n) == "Add environment" and n.get("enabled") == "true"]
+        if not actions:
+            raise RuntimeError("Missing pairing confirmation button")
+        tap(max(actions, key=lambda n: int(re.findall(r"\d+", n.get("bounds"))[0])))
+
+    for index, value in enumerate([host, token]):
+        inputs = [n for n in screen() if n.get("class") == "android.widget.EditText"]
+        if len(inputs) < 2:
+            adb("shell", "input", "swipe", "520", "1850", "520", "880", "350")
+            time.sleep(1)
+            inputs = [n for n in screen() if n.get("class") == "android.widget.EditText"]
+        if len(inputs) != 2:
+            raise RuntimeError("Pairing form fields missing")
+        tap(inputs[index])
+        time.sleep(1)
+        adb("shell", "input", "text", value)
+        time.sleep(1)
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+    submit()
+    waiting = True
+    end = time.monotonic() + 115
+    last = None
+    while time.monotonic() < end:
+        time.sleep(2)
+        if (directory / "websocket").exists():
+            print("Verified the app opened an authenticated WebSocket to T3", flush=True)
+            return
+        try:
+            nodes = screen()
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            continue
+        labels = [text_of(n) for n in nodes if text_of(n)]
+        if labels != last:
+            print("Pairing fixture screen", str(labels[:26]).replace(token, "[test-code]"), flush=True)
+            last = labels
+        allow = next((n for n in nodes if text_of(n).casefold() == "allow host"), None)
+        if allow is not None:
+            tap(allow)
+            continue
+        if waiting and (directory / "code").exists():
+            if (directory / "code").read_text() != code:
+                raise RuntimeError("Phone and computer device codes differ")
+            (directory / "approve").write_text(code)
+            print("Verified the app requested approval with its matching device code", flush=True)
+            waiting = False
+        if not waiting and (directory / "approved").exists() and any("Approve this phone" in s for s in labels):
+            submit()
+    raise RuntimeError("Android did not open its authenticated connection")
+
+
 def verify():
     print("Supported ABIs", adb("shell", "getprop", "ro.product.cpu.abilist"), flush=True)
     print(adb("install", "-r", sys.argv[1], timeout=120), flush=True)
@@ -92,7 +155,10 @@ def verify():
         if "Wait" in labels and any("responding" in label for label in labels):
             tap(next(n for n in nodes if text_of(n) == "Wait"))
             continue
-        if activated and any("Sign in to Tailscale" in label for label in labels):
+        if activated and os.getenv("T3_PAIR_DIR") and any(label.startswith("Connected. Scan") for label in labels):
+            pair_on_private_network(Path(os.environ["T3_PAIR_DIR"]), nodes)
+            return
+        if activated and not os.getenv("T3_PAIR_DIR") and any("Sign in to Tailscale" in label for label in labels):
             print("Verified native module, private node startup and sign-in prompt.", flush=True)
             adb("shell", "am", "force-stop", APP)
             return

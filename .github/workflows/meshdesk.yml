@@ -39,6 +39,28 @@ jobs:
         with:
           go-version-file: packages/mesh/go.mod
           cache-dependency-path: packages/mesh/go.mod
+      - name: Prepare an isolated pairing host and emulator control server
+        if: contains(github.event.head_commit.message, '[phone-pair]')
+        working-directory: packages/mesh
+        run: |
+          set -euo pipefail
+          go test -c -mod=mod -tags meshcheck,ts_omit_logtail -o "$RUNNER_TEMP/phone-fixture" ./cmd/mesh-host
+          # Only the temporary x86_64 fixture connects to the runner's test control server.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("mobile/mesh.go")
+          source = p.read_text()
+          assignment = "\tc.server = s\n"
+          assert source.count(assignment) == 1
+          p.write_text(source.replace(assignment, '\ts.ControlURL = "http://127.0.0.1:34987"\n' + assignment))
+          PY
+      - uses: actions/upload-artifact@v7
+        if: contains(github.event.head_commit.message, '[phone-pair]')
+        with:
+          name: private-pairing-host
+          retention-days: 1
+          path: ${{ runner.temp }}/phone-fixture
+          if-no-files-found: error
       - name: Build the same gomobile bindings for x86_64
         working-directory: packages/mesh
         run: |
@@ -232,7 +254,21 @@ jobs:
           done
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
-          python3 scripts/verify-233-android.py "$apk"
+          if [[ "$SUBJECT" =~ \[phone-pair\]\ ([0-9]+) ]]; then
+            cli_run="${BASH_REMATCH[1]}"
+            [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$cli_run" --jq .head_branch)" == "meshdesk" ]]
+            export T3_PAIR_DIR="$RUNNER_TEMP/phone-pair"
+            mkdir -p "$T3_PAIR_DIR/runtime" "$T3_PAIR_DIR/home"
+            gh run download "$cli_run" -R "$GITHUB_REPOSITORY" -n wsl-runtime -D "$T3_PAIR_DIR/linux"
+            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n private-pairing-host -D "$T3_PAIR_DIR"
+            unset GH_TOKEN
+            tar xzf "$T3_PAIR_DIR"/linux/t3-*-linux-x64.tar.gz -C "$T3_PAIR_DIR/runtime" --strip-components 1
+            chmod +x "$T3_PAIR_DIR/phone-fixture"
+            python3 scripts/verify-233-pairing.py "$apk"
+          else
+            unset GH_TOKEN
+            python3 scripts/verify-233-android.py "$apk"
+          fi
 
   pairing:
     name: Check two private nodes and HTTP credential exchange

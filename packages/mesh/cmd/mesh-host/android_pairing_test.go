@@ -1,0 +1,117 @@
+//go:build meshcheck && linux
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jung233/t3code/mesh/internal/node"
+	"tailscale.com/net/netns"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
+)
+
+// The emulator uses adb reverse for the isolated control server and DERP.
+// The normal mobile transport dials this host and authenticates to the packaged CLI.
+func TestAndroidPairing(t *testing.T) {
+	dir := os.Getenv("T3_PAIR_DIR")
+	if dir == "" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Skip("Requires the Android emulator fixture")
+	}
+	write := func(name, value string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		return strings.TrimSpace(string(b))
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	netns.SetEnabled(false)
+	t.Cleanup(func() { netns.SetEnabled(true) })
+	dm := integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")
+	control := &testcontrol.Server{DERPMap: dm, Logf: logger.Discard}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Listener.Close()
+	ln, err := net.Listen("tcp4", "127.0.0.1:34987")
+	if err != nil {
+		t.Fatal(err)
+	}
+	control.HTTPTestServer.Listener = ln
+	control.HTTPTestServer.Start()
+	t.Cleanup(control.HTTPTestServer.Close)
+	host, err := node.New(t.TempDir(), "t3-emulator-host", base64.StdEncoding.EncodeToString(make([]byte, 32)), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.ControlURL = control.HTTPTestServer.URL
+	t.Cleanup(func() { host.Close() })
+	cli, _ := url.Parse("http://127.0.0.1:47700")
+	proxy := httputil.NewSingleHostReverseProxy(cli)
+	proxy.ModifyResponse = func(res *http.Response) error {
+		fmt.Printf("Fixture host %s %s %d\n", res.Request.Method, res.Request.URL.Path, res.StatusCode)
+		if res.StatusCode == 101 && strings.EqualFold(res.Header.Get("Upgrade"), "websocket") {
+			write("websocket", "connected")
+		}
+		return nil
+	}
+	backend := httptest.NewServer(proxy)
+	t.Cleanup(backend.Close)
+	upstream, _ := url.Parse(backend.URL)
+	g := &gate{server: host, store: host.Store, peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(io.Discard)}
+	ended := make(chan error, 1)
+	go func() { ended <- g.serve(ctx, upstream) }()
+	var ready, pending, approved bool
+	for {
+		select {
+		case err := <-ended:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("Android pairing timed out")
+		case <-time.After(100 * time.Millisecond):
+		}
+		g.Lock()
+		origin := g.state.URL
+		var phone peer
+		for _, phone = range g.peers {
+			break
+		}
+		g.Unlock()
+		if origin != "" && !ready {
+			write("derp", fmt.Sprint(dm.Regions[1].Nodes[0].DERPPort))
+			write("origin", origin)
+			ready = true
+		}
+		if phone.ID != "" && !pending {
+			write("code", phone.Code)
+			pending = true
+		}
+		if phone.ID != "" && !approved && read("approve") == phone.Code {
+			g.update(command{Action: "approve", ID: phone.ID})
+			write("approved", "yes")
+			approved = true
+		}
+		if approved && read("finish") == "ok" && read("websocket") == "connected" {
+			g.update(command{Action: "revoke", ID: phone.ID})
+			t.Log("Verified Android pairing, authenticated WebSocket and device revocation")
+			return
+		}
+	}
+}
