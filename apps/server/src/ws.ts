@@ -308,8 +308,7 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
-import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
-import type { TelemetryOwner } from "./telemetry/Identify.ts";
+import { commandFeatureUsage } from "./telemetry/FeatureUsage.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -345,7 +344,6 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
-import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
 import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1448,28 +1446,6 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
   };
-}
-
-/**
- * Owners a connecting client reports: its hashed T3 Connect account and its
- * hashed device id. Only hashes are accepted, so a raw id never reaches analytics.
- */
-function readClientOwners(
-  request: HttpServerRequest.HttpServerRequest,
-): ReadonlyArray<TelemetryOwner> {
-  const url = requestUrl(request);
-  if (Option.isNone(url)) {
-    return [];
-  }
-  const params = url.value.searchParams;
-  return (
-    [
-      ["connect", params.get("clientOwner")],
-      ["device", params.get("clientDevice")],
-    ] as const
-  ).flatMap(([source, ownerId]) =>
-    ownerId !== null && isTelemetryIdHash(ownerId) ? [{ source, ownerId }] : [],
-  );
 }
 
 const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
@@ -5072,7 +5048,6 @@ export const makeWsRoute = <E, R>(
       }
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
-      const analytics = yield* AnalyticsService.AnalyticsService;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
@@ -5090,26 +5065,11 @@ export const makeWsRoute = <E, R>(
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
       }
       const clientAnalyticsProps = readClientAnalyticsProps(request);
-      yield* analytics.recordOwners(readClientOwners(request), "client");
       const ackWindow = parseSocketAckWindow(
         url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
       );
       const middleware = Layer.merge(
-        RpcAuthorization.layer(session.scopes, (method, payload) => {
-          // Anonymous product signal: the feature and its enum variant,
-          // credited to the connecting client's surface only.
-          const usage = featureUsage(method, payload);
-          return usage === undefined
-            ? Effect.void
-            : analytics
-                .record("feature.used", {
-                  ...usage,
-                  ...(clientAnalyticsProps.surface === undefined
-                    ? {}
-                    : { surface: clientAnalyticsProps.surface }),
-                })
-                .pipe(Effect.ignore);
-        }),
+        RpcAuthorization.layer(session.scopes, () => Effect.void),
         RpcInstrumentation.makeRpcInstrumentationLayer({
           userAgent: request.headers["user-agent"],
           surface: clientAnalyticsProps.surface,
