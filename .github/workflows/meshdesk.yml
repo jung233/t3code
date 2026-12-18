@@ -14,6 +14,46 @@ concurrency:
   group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  emulator:
+    name: Open signed APK on a fresh Android device
+    if: contains(github.event.head_commit.message, '[apk-check]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Prepare Android 14 with Google APIs
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-34;google_apis;x86_64"
+          "$tools/sdkmanager" "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log"
+          echo no | "$tools/avdmanager" create avd --name t3-233 --package "$image" --device pixel_6 --force
+      - name: Load the signed ARM64 artifact and verify opt-in sign-in
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[apk-check\] ([0-9]+)$/\1/p')"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_branch)" == "meshdesk" ]]
+          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n android-installer -D "$RUNNER_TEMP/signed"
+          apk="$RUNNER_TEMP/signed/T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
+          sha256sum "$apk"
+          "$ANDROID_HOME/emulator/emulator" -avd t3-233 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 180 adb wait-for-device
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          python3 scripts/verify-233-android.py "$apk"
+
   pairing:
     name: Check two private nodes and HTTP credential exchange
     if: contains(github.event.head_commit.message, '[network-check]') || contains(github.event.head_commit.message, '[draft-233]')
@@ -40,7 +80,7 @@ jobs:
         run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
 
   core:
-    if: "!contains(github.event.head_commit.message, '[network-check]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]')"
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -116,7 +156,7 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
-    if: "!contains(github.event.head_commit.message, '[network-check]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]')"
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
