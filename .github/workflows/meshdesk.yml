@@ -36,10 +36,12 @@ jobs:
           go version
           go mod tidy
           go get golang.org/x/mobile/bind@$MOBILE_VERSION
+          go mod download all
           go mod verify
+          gofmt -w ./cmd ./internal ./mobile
       - name: Compile embedded Windows host
         run: |
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
       - uses: actions/upload-artifact@v7
         with:
           name: mesh-windows
@@ -67,3 +69,4 @@ jobs:
           path: |
             packages/mesh/go.mod
             packages/mesh/go.sum
+            packages/mesh/**/*.go
