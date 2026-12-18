@@ -139,7 +139,7 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           tag="v$DESKTOP_VERSION"
           gh api "repos/$repo/actions/runs/$run_id" > run.json
-          jq -e '.head_branch == "meshdesk" and .event == "push" and .path == ".github/workflows/meshdesk.yml"' run.json
+          jq -e '.head_branch == "meshdesk" and .event == "push" and .path == ".github/workflows/meshdesk.yml" and .conclusion == "success"' run.json
           sha="$(jq -r .head_sha run.json)"
           [[ "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" == "$sha" ]]
           gh release view "$tag" -R "$repo" --json targetCommitish,isDraft,assets > draft.json
