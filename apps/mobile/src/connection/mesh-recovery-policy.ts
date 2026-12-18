@@ -3,7 +3,7 @@ export type RecoverySample = {
   readonly desired: boolean;
   readonly network: string;
   readonly stage: string | null;
-  readonly lastFailure: { readonly reason: string; readonly httpStatus?: number } | null;
+  readonly lastFailure: { readonly reason: string; readonly httpStatus?: number | undefined } | null;
 };
 
 export function meshRecoveryAction(state: RecoverySample, stalled: boolean) {
@@ -12,7 +12,7 @@ export function meshRecoveryAction(state: RecoverySample, stalled: boolean) {
   if (state.phase !== "backoff" && state.phase !== "connecting") return "skip";
   if (state.stage === "synchronizing") return "healthy";
   const failure = state.lastFailure;
-  if (failure && (failure.httpStatus != null ||
+  if (failure && ((failure.httpStatus != null && ![502, 503, 504].includes(failure.httpStatus)) ||
     !["network", "transport", "timeout", "remote-unavailable"].includes(failure.reason))) {
     return "skip";
   }

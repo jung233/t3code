@@ -1,23 +1,29 @@
-# T3 Code · Embedded Tailscale · 233
+# T3 Code · raymond-branch
 
-这是 [jung233](https://github.com/jung233/t3code/tree/meshdesk) 基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code) 独立维护的非官方构建，与 T3 Tools 官方发行渠道相互独立。
+从 [GitHub Releases](https://github.com/jung233/t3code/releases) 下载同一版本的 Windows x64 EXE 和 Android ARM64 APK。文件校验值见 `SHA256SUMS.txt`。
 
-## 安装
+## 从 233 版升级
 
-- **Windows x64**　保存工作并退出 T3 Code (Nightly)，直接运行 EXE 覆盖升级，沿用原安装目录、用户数据和 WSL 功能。安装包为无 Authenticode 签名的个人构建，可通过 `SHA256SUMS.txt` 核对文件。
-- **Android ARM64**　APK 使用本分支的签名。已安装 233 测试版的手机可直接覆盖升级。已安装官方应用时，请先保存手机端所需的设置，再卸载旧应用、安装 APK 并重新配对。卸载会清除手机本地应用数据。
-- 后续版本通过本仓库的 Releases 手动更新。
+- **电脑**　保存工作并退出 T3 Code，运行 EXE 原地升级。安装目录、项目、会话、网络身份和 WSL 功能沿用原配置。Windows 安装包采用个人构建，Authenticode 签名为空。
+- **手机**　直接安装同签名 APK，保留配对和本地设置。安装官方 Android 版的手机，请先保存本地设置，再卸载并安装此分支。
+- **后续版本**　桌面端使用内置更新。手机在 **Settings → About → Check for updates** 检查，确认后由 Android 安装。首次使用时按系统提示授予安装权限，再点一次检查更新。
 
-内嵌节点随 Windows 本机后端运行。安装包保留了上游的 WSL 运行时，用于在 Linux 环境中执行项目工具和终端命令。使用纯 WSL 模式时，请先切换到 Windows 本机后端再开启内嵌节点。
+## 选择电脑的连接方式
 
-## 手机接入
+在 **Settings → Sharing & access** 选择一种方式。切换时先关闭当前模式，再开启目标模式。
 
-1. 电脑打开 **Settings → Sharing & access**，开启 **Embedded Tailscale**，点 **Sign in** 登录已有的 Tailscale 网络。使用系统版 Tailscale HTTPS 的用户，可先在 T3 Code 里关闭该选项。
-2. 手机点 **Add environment**，开启 **Embedded Tailscale**，点 **Sign in to Tailscale** 登录同一个网络。若组织启用了新设备审批，请管理员批准两端的 T3 Code 节点，并允许手机访问电脑节点的 TCP 443。
-3. 电脑在 **Authorized clients** 创建配对链接，选择 **Embedded Tailscale**。用手机应用扫码，点右上角的 **✓** 提交，确认 **Allow host**。
-4. 核对手机和电脑显示的八位设备码，电脑点 **Approve**，回到手机再点一次右上角的 **✓** 完成配对。配对链接过期后可重新生成。
-5. 在电脑的 **Device access** 区域点 **Revoke** 可撤销对应设备的连接和授权。**Sign out** 用于清除该端的内嵌节点身份。
+- **Reuse system Tailscale**　使用电脑现有 Tailscale 账号和服务。为 T3 Code 选择空闲 HTTPS 端口。网络管理员可在 Tailscale 中启用 HTTPS 并授权手机访问该端口。电脑上的 **Authorized clients** 管理应用会话。
+- **Embedded Tailscale**　T3 Code 使用专属节点。点 **Sign in** 登录，允许手机访问该节点的 TCP 443。用 **Device access** 批准或撤销设备。Windows 本机后端负责运行内嵌节点，WSL 运行时供 Linux 项目和终端使用。
 
-## 连接方式
+## 用手机接入
 
-两端分别使用应用专属节点，系统 VPN、默认路由和现有 Tailscale 客户端保留原配置。电脑通过内置辅助进程提供服务，远程使用时请保持 T3 Code 运行、电脑唤醒。手机在应用内转发已批准主机的请求。启用了 Tailscale HTTPS 的网络使用节点域名，其他网络通过二维码校验主机公钥并建立私有 TLS 连接。
+1. 打开 **Add environment**，启用 **Embedded Tailscale**，点 **Sign in to Tailscale** 加入电脑所在的网络。
+2. 在电脑的 **Authorized clients** 创建配对链接。手机扫描二维码，核对目标并点 **Allow host**。
+3. 电脑使用内嵌节点时，核对两端的八位设备码，在电脑点 **Approve**，再在手机点 **✓** 完成配对。电脑复用系统服务时，使用 HTTPS 地址和应用配对授权。
+4. 切换电脑的连接方式或 HTTPS 端口后，为手机重新生成配对链接。回到前台时，手机会恢复已保存的节点和连接。
+
+## 更新与隐私
+
+[同步任务](https://github.com/jung233/t3code/actions/workflows/raymond-sync.yml) 每 12 小时合并官方主分支。[发版任务](https://github.com/jung233/t3code/actions/workflows/meshdesk.yml) 每半小时检查正式版和 Nightly，依次发布对应的 `-raymond-branch` 版本。
+
+本分支移除了官方产品统计、安装标识关联、连接追踪上传和移动崩溃上报。诊断记录保留在本地。更新连接 GitHub，私网连接 Tailscale，账号和模型服务依照用户选择连接各自的服务。

@@ -20,4 +20,5 @@ it("wakes transient failures and preserves healthy, blocked and disabled session
   expect(meshRecoveryAction({ ...state, network: "offline" }, true)).toBe("skip");
   expect(meshRecoveryAction({ ...state, lastFailure: { reason: "approval-pending" } }, true)).toBe("skip");
   expect(meshRecoveryAction({ ...state, lastFailure: { reason: "network", httpStatus: 403 } }, true)).toBe("skip");
+  expect(meshRecoveryAction({ ...state, lastFailure: { reason: "network", httpStatus: 502 } }, false)).toBe("retry");
 });

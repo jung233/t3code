@@ -103,7 +103,7 @@ private object MeshRoute {
         val host = uri.host?.lowercase()
         val privateRoute = host?.endsWith(".t3mesh.invalid") == true
         val allowed = hosts
-        if (privateRoute || (enabled && host != null && allowed.any { it.substringBefore(':') == host })) {
+        if (privateRoute || (enabled && host?.endsWith(".ts.net") == true)) {
           val target = if (uri.port == -1 || uri.port == 443) host else "$host:${uri.port}"
           val tls = !privateRoute && (uri.scheme == "https" || uri.scheme == "wss") && target in allowed
           val local = privateRoute && (uri.scheme == "http" || uri.scheme == "ws") && (uri.port == -1 || uri.port == 80)

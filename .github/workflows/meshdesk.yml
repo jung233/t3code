@@ -8,6 +8,7 @@ permissions:
 env:
   T3CODE_TELEMETRY_ENABLED: "0"
   EXPO_NO_TELEMETRY: "1"
+  CLERK_TELEMETRY_DISABLED: "1"
   DO_NOT_TRACK: "1"
   T3CODE_MOBILE_UPDATES_ENABLED: "0"
   T3CODE_DESKTOP_UPDATE_REPOSITORY: jung233/t3code
@@ -165,6 +166,9 @@ jobs:
       - name: Check session and WebSocket grant isolation
         working-directory: apps/server
         run: vp test run src/auth/SessionStore.test.ts src/telemetry/AnalyticsService.test.ts
+      - name: Check system Tailscale route ownership
+        working-directory: packages/tailscale
+        run: vp test run src/tailscale.test.ts
       - name: Build desktop and web
         env:
           APP_VERSION: ${{ env.DESKTOP_VERSION }}

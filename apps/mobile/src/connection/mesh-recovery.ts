@@ -29,14 +29,19 @@ export function installMeshRecovery() {
     const token = epoch;
     const start = Date.now();
     let repaired = false;
-    let readyAt: number | undefined;
     let attempt = 0;
+    const opening = new Map<string, { generation: number; attempt: number; since: number }>();
     const run = async () => {
       if (token !== epoch || Date.now() - start > 90_000) return;
       const again = (ms: number) => {
         if (token === epoch) timer = setTimeout(() => void run().catch(() => {}), ms);
       };
-      const status: MeshStatus = JSON.parse(await native.status());
+      let status: MeshStatus;
+      try {
+        status = JSON.parse(await native.status());
+      } catch {
+        return again(1500);
+      }
       if (token !== epoch || !status.enabled || !status.hosts.length || status.phase === "login") return;
       const entries = registry.get(catalog.catalogValueAtom);
       if (!entries.isReady) return again(400);
@@ -52,21 +57,33 @@ export function installMeshRecovery() {
           pending = true;
           continue;
         }
-        const action = meshRecoveryAction(state, readyAt !== undefined && now - readyAt > 18_000);
+        let prior = opening.get(id);
+        if (state.phase !== "connecting" || status.phase !== "online") {
+          opening.delete(id);
+          prior = undefined;
+        } else if (!prior || prior.generation !== state.generation || prior.attempt !== state.attempt) {
+          prior = { generation: state.generation, attempt: state.attempt, since: now };
+          opening.set(id, prior);
+        }
+        const action = meshRecoveryAction(state, prior !== undefined && now - prior.since > 18_000);
         if (action === "healthy") healthy = true;
         if (action === "retry") ids.push(id);
         if (action === "wait" || action === "retry") pending = true;
       }
-      if (!pending) return;
+      // The connection supervisor can still show the pre-suspension socket during its resume probe.
+      if (!pending) {
+        if (healthy && (status.phase !== "online" || now - start < 6000)) return again(1000);
+        return;
+      }
       if (!repaired && !healthy && (status.phase === "error" ||
         (now - start > 25_000 && (status.phase === "starting" || ids.length > 0)))) {
         repaired = true;
-        readyAt = undefined;
+        opening.clear();
+        attempt = 0;
         await native.recover(status.port ?? 0);
         return again(250);
       }
       if (status.phase !== "online") return again(now - start < 4000 ? 250 : 1200);
-      readyAt ??= now;
       for (const id of ids) {
         if (token !== epoch) return;
         void runAtomCommand(registry, catalog.retryNow, id, { reportFailure: false }).catch(() => {});

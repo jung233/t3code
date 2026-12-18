@@ -1,0 +1,74 @@
+name: Verify a published desktop upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Published baseline version without the leading v
+        required: true
+      target:
+        description: Published target version on the same channel
+        required: true
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      T3CODE_CHECK_BRANCH_BASE: ${{ inputs.base }}
+      T3CODE_CHECK_BRANCH_UPGRADE: ${{ inputs.target }}
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Enable deep checkout paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+      - name: Verify release identity and install the baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $from = $env:T3CODE_CHECK_BRANCH_BASE
+          $to = $env:T3CODE_CHECK_BRANCH_UPGRADE
+          foreach ($v in @($from,$to)) {
+            if ($v -notmatch '^\d+\.\d+\.\d+(-nightly\.\d{8}\.\d+)?-raymond-branch$') { throw "Invalid version" }
+          }
+          if ($from.Contains("-nightly.") -ne $to.Contains("-nightly.") -or $from -eq $to) { throw "Choose two versions of one track" }
+          $file = "T3-Code-$from-x64.exe"
+          $assets = (gh release view "v$from" --json assets | ConvertFrom-Json).assets
+          $digest = ($assets | Where-Object name -eq $file).digest
+          if ($digest -notmatch '^sha256:[a-f0-9]{64}$') { throw "Missing GitHub signature digest" }
+          gh release download "v$from" -p $file -D $env:RUNNER_TEMP
+          $exe = Join-Path $env:RUNNER_TEMP $file
+          if (("sha256:" + (Get-FileHash $exe -Algorithm SHA256).Hash) -ne $digest) { throw "Bad checksum" }
+          Remove-Item Env:GH_TOKEN
+          $install = Start-Process -FilePath $exe -ArgumentList @("/S","/currentuser") -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Baseline installation failed" }
+      - name: Check, download and install through the packaged app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = if ($env:T3CODE_CHECK_BRANCH_BASE.Contains("-nightly.")) { "T3 Code (Nightly).exe" } else { "T3 Code.exe" }
+          $exe = Join-Path $env:LOCALAPPDATA "Programs\t3code\$name"
+          node --experimental-strip-types scripts/smoke-desktop-app.ts --executable $exe
+          if ($LASTEXITCODE) { throw "Packaged update failed" }
+          $reg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\e9197887-efb3-55e0-985e-d6d3b5dd594a"
+          foreach ($tick in 1..120) {
+            $version = (Get-ItemProperty -LiteralPath $reg -ErrorAction SilentlyContinue).DisplayVersion
+            if ($version -eq $env:T3CODE_CHECK_BRANCH_UPGRADE -and (Test-Path -LiteralPath $exe)) {
+              Write-Host "Verified installed version $version at $exe"
+              exit 0
+            }
+            Start-Sleep -Seconds 2
+          }
+          throw "Upgrade did not register the requested version. Observed $version"
