@@ -14,6 +14,41 @@ concurrency:
   group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  upload-draft:
+    name: Attach existing verified artifacts to the maintainer's draft
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[stage-assets]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check the build and upload matching artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[stage-assets\] ([0-9]+)$/\1/p')"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          repo="$GITHUB_REPOSITORY"
+          tag="v$DESKTOP_VERSION"
+          gh api "repos/$repo/actions/runs/$run_id" > run.json
+          jq -e '.head_branch == "meshdesk" and .event == "push" and .path == ".github/workflows/meshdesk.yml"' run.json
+          sha="$(jq -r .head_sha run.json)"
+          [[ "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" == "$sha" ]]
+          gh release view "$tag" -R "$repo" --json targetCommitish,isDraft,assets > draft.json
+          jq -e --arg sha "$sha" '.isDraft and .targetCommitish == $sha and (.assets|length) == 0' draft.json
+          gh api "repos/$repo/actions/runs/$run_id/jobs" --jq '.jobs | map(select(.name | startswith("Build ")))' > jobs.json
+          jq -e 'length == 4 and all(.[]; .conclusion == "success")' jobs.json
+          gh run download "$run_id" -R "$repo" -n windows-installer -D win
+          gh run download "$run_id" -R "$repo" -n android-installer -D android
+          win="T3-Code-$DESKTOP_VERSION-x64.exe"
+          apk="T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
+          mv "win/$win" "android/$apk" .
+          sha256sum "$win" "$apk" | tee SHA256SUMS.txt
+          gh release upload "$tag" "$win" "$apk" SHA256SUMS.txt --repo "$repo"
+
   desktop-check:
     name: Open an older project and exercise the packaged Windows bridge
     if: contains(github.event.head_commit.message, '[win-check]')
@@ -133,7 +168,7 @@ jobs:
         run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
 
   core:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]')"
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -209,7 +244,7 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]')"
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
