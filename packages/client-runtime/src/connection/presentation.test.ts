@@ -55,6 +55,19 @@ function supervisorState(overrides: Partial<SupervisorConnectionState>): Supervi
 }
 
 describe("connection presentation", () => {
+  it("distinguishes tunnel discovery, application handshake and retry", () => {
+    const text = (stage: SupervisorConnectionState["stage"], retry = false) =>
+      connectionStatusText(presentConnectionState(
+        supervisorState({ stage, phase: retry ? "backoff" : "connecting" }),
+      ));
+    expect(text("tunnel")).toBe("Tunnel establishing…");
+    expect(text("tunnel-ready")).toBe("Tunnel established. T3 connecting…");
+    expect(text("tunnel-opening")).toBe("Tunnel established. T3 connecting…");
+    expect(text("tunnel-synchronizing")).toBe("Tunnel established. Syncing T3…");
+    expect(text("tunnel-ready", true)).toBe("Tunnel established. Retrying T3…");
+    expect(text("tunnel-login")).toContain("Sign in to Tailscale");
+  });
+
   it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {
     const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
       const target = new BearerConnectionTarget({ ...TARGET, connectionId });

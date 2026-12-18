@@ -8,6 +8,30 @@ const MISMATCH_HINT =
   "Version mismatch. Try syncing the client and server to the same T3 Code version.";
 
 describe("versionSkew", () => {
+  it.each(["0.1.17", "0.1.17-nightly.20261218.6418"])(
+    "compares branch revisions only between Raymond installations of %s",
+    (official) => {
+      const first = `${official}-raymond-branch-0.9`;
+      const second = `${official}-raymond-branch-0.10`;
+      expect(resolveVersionMismatch(official, second)).toBeNull();
+      expect(resolveVersionMismatch(second, official)).toBeNull();
+      expect(resolveVersionMismatch(second, first)).toBeNull();
+      expect(resolveVersionMismatch(first, second)?.clientVersion).toBe(second);
+    },
+  );
+
+  it("uses the official build as the update target for an older official desktop", () => {
+    const official = "0.1.17-nightly.20261218.6418";
+    const branch = `${official}-raymond-branch-0.2`;
+    expect(resolveVersionMismatch("0.1.17-nightly.20261218.6412", branch)?.clientVersion).toBe(
+      official,
+    );
+    expect(resolveVersionMismatch("0.1.17-nightly.20261218.6419", branch)).toBeNull();
+    expect(resolveVersionMismatch(branch, "0.1.17-nightly.20261218.6419")?.clientVersion).toBe(
+      "0.1.17-nightly.20261218.6419",
+    );
+  });
+
   it("updates only the proven install and safely quotes its paths", () => {
     expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
       "npm install --global --prefix '/opt/node' t3@0.0.45",

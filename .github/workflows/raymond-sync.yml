@@ -1,0 +1,26 @@
+name: Merge upstream into raymond-branch
+on:
+  schedule:
+    - cron: "41 10,22 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: raymond-upstream-main
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: meshdesk
+          fetch-depth: 0
+      - name: Merge official main and retain the fork's automation
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 .github/raymond/upstream.py

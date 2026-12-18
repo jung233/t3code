@@ -10,8 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareT3Versions, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -253,7 +252,10 @@ export const listen: Effect.Effect<
           // A host already running the target only needed its track saved; installing a newer
           // build here would restart it without the dialog having said so.
           const state = yield* updates.getState;
-          if (request.targetVersion === state.currentVersion) {
+          if (
+            request.targetVersion !== undefined &&
+            compareT3Versions(request.targetVersion, state.currentVersion) === 0
+          ) {
             yield* publishReport(state, { outcome: "up-to-date" }, request.requestId);
             return;
           }
@@ -282,8 +284,8 @@ export const listen: Effect.Effect<
           // A stable client can update a nightly host without switching tracks. As in
           // the fleet planner, compare only the core version across tracks.
           return desktopUpdateChannelOf(version) === desktopUpdateChannelOf(target)
-            ? compareSemverVersions(version, target) < 0
-            : compareSemverVersions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
+            ? compareT3Versions(version, target) < 0
+            : compareT3Versions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
                 0;
         };
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
