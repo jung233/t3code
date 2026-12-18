@@ -44,6 +44,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - ~~Probe mobile connections on return to the foreground.~~ [Upstream handles app wakeups](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/mobile/src/connection/app-state-wakeups.ts).
 - **Recover private connections.** Restore the saved node and session after a cold start or suspension, refresh changed network routes and retry stalled connections.
 - **Connect the tunnel first.** Android waits for a Tailscale Ping reply over a direct or relayed path before opening T3. Pairing and reconnect screens show the tunnel and T3 stages separately.
+- **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
 ### Privacy and updates

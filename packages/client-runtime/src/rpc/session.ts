@@ -250,6 +250,8 @@ export interface RpcSession {
   readonly subscribeServerConfig: (
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
+  /** WebSocket upgrade completed, before the first server config arrives. */
+  readonly opened?: Effect.Effect<void, ConnectionAttemptError>;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
@@ -592,6 +594,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 const id = String(request.requestId);
                 byteWindowedRequests.delete(id);
                 ackedChunksByRequest.delete(id);
+                if (!Deferred.isDoneUnsafe(connected)) return Effect.void;
               }
               if (Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;
@@ -634,14 +637,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const protocolContext = yield* Layer.build(layerProtocol).pipe(
       Effect.withSpan("environment.websocket.connect"),
     );
-    // Building the protocol only starts the socket; this span times the
-    // handshake up to the first open, without making `connect` wait for it.
-    yield* Deferred.await(connected).pipe(
+    // The socket reader signals a successful upgrade separately from initial config.
+    const opened = Deferred.await(connected).pipe(
       Effect.raceFirst(Deferred.await(disconnected)),
-      Effect.withSpan("environment.websocket.open"),
-      Effect.ignore,
-      Effect.forkScoped,
     );
+    yield* opened.pipe(Effect.withSpan("environment.websocket.open"), Effect.ignore, Effect.forkScoped);
     const protocolClient = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
     const initialConfigDeferred = yield* Deferred.make<ServerConfig>();
     const serverConfigExit = yield* Deferred.make<
@@ -1003,6 +1003,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       client: protocolClient,
       initialConfig,
       subscribeServerConfig,
+      opened,
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),

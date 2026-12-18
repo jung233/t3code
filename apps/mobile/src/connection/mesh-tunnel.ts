@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { requireOptionalNativeModule } from "expo";
 
 const native = requireOptionalNativeModule<{
+  isEnabled?(): boolean;
   probe(host: string): Promise<TunnelStatus>;
 }>("MeshNetwork");
 
@@ -18,6 +19,7 @@ export const probeMeshTunnel: TunnelProbe = (url) => {
     address.hostname.endsWith(".t3mesh.invalid");
   const direct = address.protocol === "https:" && address.hostname.endsWith(".ts.net");
   if (!pinned && !direct) return undefined;
+  if (direct && native.isEnabled?.() === false) return undefined;
   return Effect.tryPromise(() => native.probe(address.host)).pipe(
     Effect.timeout("3 seconds"),
     Effect.catch(() => Effect.succeed("waiting" as const)),

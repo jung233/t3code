@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -72,7 +73,26 @@ func TestAndroidPairing(t *testing.T) {
 		}
 		return nil
 	}
-	backend := httptest.NewServer(proxy)
+	// Leave the first four upgrades unanswered after the paired app cold-starts.
+	// The fifth reaches the real CLI with a fresh grant on the same private node.
+	var upgrades atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket") &&
+			read("stall-upgrades") == "yes" {
+			if attempt := upgrades.Add(1); attempt <= 4 {
+				write("stalled", fmt.Sprint(attempt))
+				t.Logf("Holding private WebSocket upgrade %d for client cancellation", attempt)
+				select {
+				case <-r.Context().Done():
+				case <-ctx.Done():
+				case <-time.After(30 * time.Second):
+					t.Error("Stalled handshake remained active")
+				}
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
 	t.Cleanup(backend.Close)
 	upstream, _ := url.Parse(backend.URL)
 	g := &gate{server: host, store: host.Store, peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(io.Discard)}

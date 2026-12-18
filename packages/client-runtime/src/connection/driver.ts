@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,11 +20,21 @@ import type {
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
-import { awaitTunnel, checkTunnel, RouteTunnel, type TunnelStage } from "./tunnel.ts";
+import {
+  awaitTunnel,
+  checkTunnel,
+  RouteTunnel,
+  TUNNEL_DIAL_MS,
+  tunnelDialBudget,
+  type TunnelStage,
+  withinTunnelDial,
+} from "./tunnel.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  credentialConnectionId,
+  isLearned,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -48,6 +59,7 @@ export type ConnectionDriverProgress =
 export interface RouteConnection {
   readonly prepared: PreparedConnection;
   readonly session: RpcSession.RpcSession;
+  readonly tunneled?: true;
 }
 
 export interface EnvironmentConnectionLease extends RouteConnection {
@@ -82,6 +94,7 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionConnectOptions {
+  readonly attempt?: number;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -108,8 +121,34 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+// A phone's approved private credential belongs to the paired origin. The host
+// can also advertise LAN endpoints that bypass that tunnel on a different network.
+function borrowsTunnelCredential(
+  entry: ConnectionCatalogEntry,
+  route: ConnectionRoute,
+  usesTunnel: (route: ConnectionRoute) => boolean,
+) {
+  if (!isLearned(route)) return false;
+  const id = connectionRouteId(route.target);
+  const owner = credentialConnectionId(id);
+  return owner !== id && connectionRoutes(entry).some(
+    (candidate) => connectionRouteId(candidate.target) === owner && usesTunnel(candidate),
+  );
+}
+
+export function routesForDial(
+  entry: ConnectionCatalogEntry,
+  usesTunnel?: (route: ConnectionRoute) => boolean,
+) {
+  const routes = usableRoutes(entry);
+  return usesTunnel
+    ? routes.filter((route) => !borrowsTunnelCredential(entry, route, usesTunnel))
+    : routes;
+}
+
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
+  allRoutes: ReadonlyArray<ConnectionRoute>,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
@@ -117,7 +156,6 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
 ) {
-  const allRoutes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -350,14 +388,19 @@ export const make = Effect.gen(function* () {
   const routeOrder = yield* ConnectionRouteOrder;
   const probeTunnel = yield* RouteTunnel;
   const httpClient = yield* HttpClient.HttpClient;
+  const usesTunnel = (route: ConnectionRoute) => {
+    const url = routeHttpBaseUrl(route);
+    return url !== null && probeTunnel(url) !== undefined;
+  };
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string, environmentId: string, keepsItsHost: boolean, timeoutMs = ROUTE_CHECK_TIMEOUT_MS,
+  ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
-      // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
+      timeoutMs,
       hedge: false,
     }).pipe(
       Effect.option,
@@ -379,10 +422,12 @@ export const make = Effect.gen(function* () {
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkTunnel(probeTunnel(httpBaseUrl)).pipe(
+    const probe = probeTunnel(httpBaseUrl);
+    return checkTunnel(probe).pipe(
       Effect.flatMap((ready) =>
         ready
-          ? checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route))
+          ? checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route),
+              probe ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS)
           : Effect.succeed<RouteCheck>("silent"),
       ),
       Effect.withSpan("ConnectionDriver.checkRoute", {
@@ -410,6 +455,7 @@ export const make = Effect.gen(function* () {
     prepared: PreparedConnection,
     bearerToken: string,
     transportError: ConnectionAttemptError,
+    timeoutMs = ROUTE_CHECK_TIMEOUT_MS,
   ) =>
     // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
     // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
@@ -417,7 +463,7 @@ export const make = Effect.gen(function* () {
       httpBaseUrl: prepared.httpBaseUrl,
       bearerToken,
       use: "rpc",
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      timeoutMs,
     }).pipe(
       Effect.mapError((error) =>
         mapRemoteEnvironmentError(
@@ -449,18 +495,29 @@ export const make = Effect.gen(function* () {
       "connection.target.kind": target._tag,
       "connection.route.count": connectionRoutes(entry).length,
     });
-    yield* reportProgress({ stage: "preparing" });
-    const soleRoute = usableRoutes(entry).length === 1;
+    const routes = routesForDial(entry, usesTunnel);
+    const soleRoute = routes.length === 1;
+    const dialBudget = tunnelDialBudget(options?.attempt ?? 1);
+    const privateFirst = routes.length > 0 && usesTunnel(routes[0]!);
+    if (!soleRoute) yield* reportProgress({ stage: privateFirst ? "tunnel" : "preparing" });
     const reportTunnel = (stage: TunnelStage) => reportProgress({ stage });
     return yield* connectOverRoutes(
       entry,
+      routes,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         const url = routeHttpBaseUrl(route);
         const probe = url === null ? undefined : probeTunnel(url);
         const tunneled = probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute));
         if (!tunneled) yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        // Count only T3 work. A network change can make the second Ping wait
+        // for a new path, which has its own discovery and cancellation policy.
+        const started = tunneled ? yield* Clock.monotonicTimeNanos : 0n;
+        const prepare = resolver.prepare(routeEntry(entry, route));
+        const prepared = yield* tunneled ? withinTunnelDial(prepare, dialBudget) : prepare;
+        const remaining = tunneled
+          ? dialBudget - Number(((yield* Clock.monotonicTimeNanos) - started) / 1_000_000n)
+          : dialBudget;
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
@@ -470,7 +527,10 @@ export const make = Effect.gen(function* () {
           const ready = tunneled && probe !== undefined &&
             (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
           yield* reportProgress({ stage: ready ? "tunnel-opening" : "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
+          const connect = sessions.connect(prepared);
+          const opened = yield* ready
+            ? withinTunnelDial(connect.pipe(Effect.tap((socket) => socket.opened ?? Effect.void)), remaining)
+            : connect;
           yield* reportProgress({
             stage: ready ? "tunnel-synchronizing" : "synchronizing",
             prepared,
@@ -485,7 +545,8 @@ export const make = Effect.gen(function* () {
               error._tag === "ConnectionTransientError" &&
               error.reason === "transport",
             (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError,
+                tunneled ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS),
           ),
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
@@ -505,7 +566,7 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        return { prepared, session, ...(tunneled ? { tunneled: true as const } : {}) } satisfies RouteConnection;
       }),
       routeOrder,
       options,
@@ -514,16 +575,12 @@ export const make = Effect.gen(function* () {
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
     preflightRoute(
-      sendsTokenInClear(connectionRoutes(entry), route)
+      sendsTokenInClear(connectionRoutes(entry), route) || borrowsTunnelCredential(entry, route, usesTunnel)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  const usesTunnel = (route: ConnectionRoute) => {
-    const url = routeHttpBaseUrl(route);
-    return url !== null && probeTunnel(url) !== undefined;
-  };
   return ConnectionDriver.of({ connect, preflight, checkHost, usesTunnel });
 });
 

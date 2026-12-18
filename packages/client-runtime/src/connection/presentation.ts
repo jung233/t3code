@@ -36,7 +36,8 @@ function tunnelProgress(state: SupervisorConnectionState): { tunnel?: TunnelProg
   if (state.stage === "tunnel-synchronizing" && state.phase === "connecting") return { tunnel: "syncing" };
   if (state.stage === "tunnel-synchronizing") return { tunnel: "retrying" };
   if (state.stage === "tunnel-ready" || state.stage === "tunnel-opening") {
-    return { tunnel: state.phase === "backoff" ? "retrying" : "connecting" };
+    const retrying = state.phase === "backoff" || (state.attempt > 1 && state.lastFailure !== null);
+    return { tunnel: retrying ? "retrying" : "connecting" };
   }
   return {};
 }

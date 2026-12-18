@@ -8,6 +8,23 @@ export type TunnelStatus = "bypass" | "waiting" | "paused" | "login" | "denied" 
 export type TunnelProbe = (url: string) => Effect.Effect<TunnelStatus> | undefined;
 export type TunnelStage = "tunnel" | "tunnel-login" | "tunnel-ready";
 
+export const TUNNEL_DIAL_MS = 1_000;
+
+// Give a high-latency relay an occasional longer attempt after five fast retries.
+export const tunnelDialBudget = (attempt: number) =>
+  attempt > 0 && attempt % 6 === 0 ? 4 * TUNNEL_DIAL_MS : TUNNEL_DIAL_MS;
+
+export const withinTunnelDial = <A, E, R>(task: Effect.Effect<A, E, R>, budgetMs: number) =>
+  task.pipe(
+    Effect.timeoutOrElse({
+      duration: Math.max(0, budgetMs),
+      orElse: () => Effect.fail(new ConnectionTransientError({
+        reason: "timeout",
+        ...translatableDetail(msg("T3 connection timed out after the tunnel opened.")),
+      })),
+    }),
+  );
+
 export const RouteTunnel = Context.Reference<TunnelProbe>(
   "@t3tools/client-runtime/connection/RouteTunnel",
   { defaultValue: () => () => undefined },
@@ -48,7 +65,7 @@ export const awaitTunnel = Effect.fnUntraced(function* (
       });
     }
     yield* Effect.sleep(status === "paused" ? 2_000 : delay);
-    delay = Math.min(delay * 2, 3_000);
+    delay = Math.min(delay * 2, TUNNEL_DIAL_MS);
   }
 });
 
@@ -63,6 +80,10 @@ export function tunnelRetryDelay(
     !["network", "timeout", "transport", "remote-unavailable", "endpoint-unavailable"].includes(error.reason) ||
     (error.httpStatus !== undefined && ![502, 503, 504].includes(error.httpStatus))
   ) return normalDelay;
-  const limit = failureCount > 12 ? 8_000 : Math.min(2_000, 250 * 2 ** Math.max(0, failureCount - 1));
+  // The handshake deadline already paced this retry.
+  if (error.reason === "timeout" && (stage === "tunnel-ready" || stage === "tunnel-opening")) {
+    return 0;
+  }
+  const limit = Math.min(TUNNEL_DIAL_MS, 250 * 2 ** Math.max(0, failureCount - 1));
   return Math.min(normalDelay, limit);
 }

@@ -194,6 +194,8 @@ private object MeshRoute {
     return status()
   }
 
+  fun isEnabled(): Boolean = enabled
+
   fun probe(host: String, promise: Promise) {
     // Keep Tailscale I/O off Expo's module queue and the node lifecycle lock.
     probes.execute {
@@ -247,6 +249,7 @@ class MeshNetworkModule : Module() {
       BranchUpdater.install(requireNotNull(appContext.reactContext), version)
     }
     AsyncFunction("status") { MeshRoute.status() }
+    Function("isEnabled") { MeshRoute.isEnabled() }
     AsyncFunction("probe") { host: String, promise: Promise -> MeshRoute.probe(host, promise) }
     AsyncFunction("recover") { port: Int -> MeshRoute.recover(port) }
     AsyncFunction("configure") { on: Boolean, hosts: List<String> -> MeshRoute.configure(on, hosts) }

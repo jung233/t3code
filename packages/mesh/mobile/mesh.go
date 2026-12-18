@@ -201,7 +201,8 @@ func (c *client) forwardPinned(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Destination unavailable", http.StatusForbidden)
 		return
 	}
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && c.probe(host) != "ready" {
+	upgrading := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	if upgrading && c.probe(host) != "ready" {
 		http.Error(w, "Private tunnel pending", http.StatusBadGateway)
 		return
 	}
@@ -209,6 +210,19 @@ func (c *client) forwardPinned(w http.ResponseWriter, r *http.Request) {
 		req.Out.URL.Scheme, req.Out.URL.Host, req.Out.Host = "https", host, host
 		req.Out.Header.Del("Proxy-Authorization")
 	}}
+	if upgrading && r.URL.Path == "/ws" {
+		// Android can queue a close until the upgrade finishes. Reclaim that
+		// pending request even if the peer never sends its response headers.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		timer := time.AfterFunc(4*time.Second, cancel)
+		defer timer.Stop()
+		proxy.ModifyResponse = func(*http.Response) error {
+			timer.Stop()
+			return nil
+		}
+		r = r.WithContext(ctx)
+	}
 	proxy.ServeHTTP(w, r)
 }
 

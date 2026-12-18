@@ -115,12 +115,17 @@ def pair_on_private_network(directory, nodes, activity):
             # A cold launch exercises Android Keystore, the saved route and session restoration.
             adb("shell", "am", "force-stop", APP)
             (directory / "websocket").unlink()
+            (directory / "stall-upgrades").write_text("yes")
             adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
                 "android.intent.category.LAUNCHER", "-n", activity, timeout=90)
             reconnect = time.monotonic() + 100
             while time.monotonic() < reconnect:
                 time.sleep(2)
                 if (directory / "websocket").exists():
+                    if (directory / "stalled").read_text() != "4":
+                        raise RuntimeError("Expected four unanswered WebSocket upgrades")
+                    (directory / "stall-upgrades").unlink()
+                    print("Verified T3 reconnected after four silent WebSocket upgrades", flush=True)
                     print("Verified Android restored its node, approval and session after a cold start", flush=True)
                     pid = adb("shell", "pidof", APP)
                     adb("shell", "input", "keyevent", "KEYCODE_HOME")
