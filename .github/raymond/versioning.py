@@ -37,36 +37,32 @@ def advance(revision):
     return f"{int(major)}.{int(minor) + 1}"
 
 def plan(upstream, published, state, changed):
-    eligible = sorted((r for r in upstream if not r["draft"] and r["published_at"] and
-                       r["published_at"] >= FIRST_NIGHTLY and OFFICIAL.fullmatch(r["tag_name"])),
-                      key=lambda r: (r["published_at"], r["id"]))
-    if not eligible:
+    # Select once, before checking the fork's history. Older releases stay skipped.
+    latest = max((r for r in upstream if not r["draft"] and r["published_at"] and
+                  r["published_at"] >= FIRST_NIGHTLY and OFFICIAL.fullmatch(r["tag_name"])),
+                 key=lambda r: (r["published_at"], r["id"]), default=None)
+    if latest is None:
         return None
-    released = set()
-    for tag in published:
-        match = RELEASE.fullmatch(tag)
-        if match:
-            released.add(match["official"])
-        elif tag.endswith("-raymond-branch"):
-            released.add(tag.removesuffix("-raymond-branch"))
-    next_official = next((r for r in eligible if r["tag_name"] not in released), None)
-    if next_official is None:
-        if state and not changed:
-            return None
-        next_official = next((r for r in reversed(eligible) if "-nightly." in r["tag_name"]), eligible[-1])
+    official = latest["tag_name"]
+    if not changed and any(
+        tag == official + "-raymond-branch" or
+        ((match := RELEASE.fullmatch(tag)) and match["official"] == official)
+        for tag in published
+    ):
+        return None
     revision = state["branchVersion"] if state else INITIAL_REVISION
     if state and changed:
         revision = advance(revision)
-    tag = next_official["tag_name"] + "-raymond-branch-" + revision
+    tag = official + "-raymond-branch-" + revision
     if tag in published:
         return None
     if not RELEASE.fullmatch(tag):
         raise ValueError("Unexpected official or branch version")
-    timestamp = dt.datetime.fromisoformat(next_official["published_at"].replace("Z", "+00:00"))
+    timestamp = dt.datetime.fromisoformat(latest["published_at"].replace("Z", "+00:00"))
     code = max(int(timestamp.timestamp()) - 1577836800, (state or {}).get("versionCode", 2) + 1)
     if not 3 <= code <= 2100000000:
         raise ValueError("Android versionCode outside the supported range")
-    return next_official, tag, code
+    return latest, tag, code
 
 def feed_files(track, files, version):
     """Legacy Windows clients recognize only the original Nightly suffix."""

@@ -25,6 +25,8 @@
 
 ## 更新与隐私
 
-[同步任务](https://github.com/jung233/t3code/actions/workflows/raymond-sync.yml) 每 12 小时合并官方主分支。[发版任务](https://github.com/jung233/t3code/actions/workflows/meshdesk.yml) 每半小时检查正式版和 Nightly。版本格式为 `官方完整版本-raymond-branch-分支版本`。官方更新沿用分支版本，分支单独更新沿用最新官方 Nightly 号，分支版本从 `0.1` 依次递增。
+[同步任务](https://github.com/jung233/t3code/actions/workflows/raymond-sync.yml) 每 12 小时合并官方主分支。[发版任务](https://github.com/jung233/t3code/actions/workflows/meshdesk.yml) 每天 UTC 00:17 检查一次，按发布时间选取最新的正式版或 Nightly，跳过中间版本。若标签对应的提交尚待同步，发版任务会先补合并，再按该标签构建，发布前再次核对提交。
+
+版本格式为 `官方完整版本-raymond-branch-分支版本`。官方更新沿用分支版本，分支单独更新沿用最新官方版本号，分支版本从 `0.1` 依次递增。
 
 本分支移除了官方产品统计、安装标识关联、连接追踪上传和移动崩溃上报。诊断记录保留在本地。更新连接 GitHub，私网连接 Tailscale，账号和模型服务依照用户选择连接各自的服务。

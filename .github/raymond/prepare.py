@@ -8,16 +8,15 @@ import subprocess as sp
 import tempfile
 
 from publish import update_feed
+import upstream as upstream_git
+from upstream import git
 from versioning import RELEASE, feed_files, plan, product_path, release_history
 
 repo = "jung233/t3code"
-upstream = "pingdotgg/t3code"
+upstream = upstream_git.OFFICIAL
 
 def read(*cmd):
     return sp.check_output(cmd, text=True).strip()
-
-def git(*args):
-    return read("git", *args)
 
 def api(path):
     return json.loads(read("gh", "api", "repos/" + path))
@@ -109,30 +108,44 @@ def releases_for(repository):
     )
 
 def next_release():
-    releases = releases_for(upstream)
     local = {r["tag_name"]: r for r in releases_for(repo) if not r["draft"]}
     state = reconcile_feeds(local.values())
     changed = changed_since(state["branchCommit"]) if state else False
-    return plan(releases, local, state, changed)
+    if os.environ.get("GITHUB_EVENT_NAME") == "push" and state and not changed:
+        return None
+    selected = plan(releases_for(upstream), local, state, changed)
+    if not selected and state and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        history()
+        git("fetch", "--no-tags", "origin", state["source"])
+        upstream_git.verify_publication("v" + state["officialVersion"], state["source"],
+                                        state["upstreamCommit"], state["branchCommit"])
+    return selected
 
 def build_source(release, branch_tag):
     # The merge base separates the fork changes from commits newer than the release.
     tag = release["tag_name"]
     git("sparse-checkout", "disable")
     history()
-    git("fetch", "--no-tags", f"https://github.com/{upstream}.git",
+    git("fetch", "--no-tags", upstream_git.URL,
         "refs/heads/main:refs/remotes/official/main", f"refs/tags/{tag}:refs/remotes/official/release")
-    source = git("rev-parse", "HEAD")
-    base = git("merge-base", "HEAD", "refs/remotes/official/main")
     target = git("rev-parse", "refs/remotes/official/release^{commit}")
+    expected = release.get("target_commitish") or ""
+    if re.fullmatch("[a-f0-9]{40}", expected) and expected != target:
+        raise RuntimeError(f"Official release {tag} and its tag point to different commits")
+    source = upstream_git.ensure_merged(target)
+    base = git("merge-base", source, "refs/remotes/official/main")
+    if upstream_git.is_ancestor(base, target):
+        base = target
     print(f"Branch {source}, base {base}, official {target}", flush=True)
     output(upstream=target, branch_commit=source)
-    patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, source,
-                             "--", ".", ":(exclude).github/workflows", ":(exclude).github/raymond"])
-    git("switch", "--detach", target)
-    sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
-    git("restore", "--source=" + source, "--staged", "--worktree", "--", ".github/workflows", ".github/raymond")
-    sp.run(["python3", ".github/raymond/privacy.py"], check=True)
+    if base != target:
+        patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, source,
+                                 "--", ".", *(":(exclude)" + path for path in upstream_git.AUTOMATION)])
+        git("switch", "--detach", target)
+        if patch:
+            sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
+        git("restore", "--source=" + source, "--staged", "--worktree", "--", *upstream_git.AUTOMATION)
+    upstream_git.check_privacy()
     tree = git("write-tree")
     existing = git("ls-remote", "--tags", "origin", "refs/tags/" + branch_tag)
     if existing:
@@ -142,6 +155,7 @@ def build_source(release, branch_tag):
             raise RuntimeError("Review the existing draft before changing its source")
     else:
         build = git("commit-tree", tree, "-p", target, "-p", source, "-m", f"release: {branch_tag} from {source}")
+    upstream_git.check_candidate(build, target, source)
     ref = "refs/tags/raymond-ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     git("push", "origin", build + ":" + ref)
     return build
@@ -158,4 +172,4 @@ if __name__ == "__main__":
         output(version=version, channel=channel, code=code, source=source)
         print("Preparing", version, "at", source)
     else:
-        print("All eligible official releases are published.")
+        print("No new release needed. Earlier official releases stay skipped.")

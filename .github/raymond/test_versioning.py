@@ -4,6 +4,7 @@ from versioning import RELEASE, advance, feed_files, plan, product_path, release
 
 BASE = "v0.1.17-nightly.20261218.6399"
 NEXT = "v0.1.17-nightly.20261218.6412"
+LATEST = "v0.1.17-nightly.20261218.6418"
 ONE = BASE + "-raymond-branch-0.1"
 STATE = {"branchVersion": "0.1", "versionCode": 219721819, "version": ONE[1:]}
 def release(tag, seq=1):
@@ -17,13 +18,30 @@ class Versioning(unittest.TestCase):
         self.assertEqual(len(tags), 101)
         self.assertIsNone(plan([release(NEXT, 2), release(BASE)], tags, STATE, False))
 
-    def test_upstream_backlog_crosses_a_page(self):
+    def test_latest_publication_across_pages(self):
         backlog = [dict(release(f"v1.0.{i}", 2), id=i) for i in range(101, 1, -1)]
         old = [dict(release(f"v0.0.{i}"), id=i, published_at="2025-01-01T00:00:00Z")
                for i in range(201, 301)]
-        pages = {1: backlog, 2: [release(BASE), *old[:99]], 3: old}
+        pages = {1: backlog, 2: [dict(release(LATEST, 3), id=1), *old[:99]], 3: old}
         history = release_history(pages.__getitem__, upstream=True)
-        self.assertEqual(plan(history, [], None, False)[1], ONE)
+        self.assertEqual(plan(history, [], None, False)[1], LATEST + "-raymond-branch-0.1")
+
+    def test_daily_check_skips_intermediate_releases_permanently(self):
+        releases = [release(NEXT, 2), release(LATEST, 3), release(BASE)]
+        chosen = LATEST + "-raymond-branch-0.1"
+        self.assertEqual(plan(releases, [ONE], STATE, False)[1], chosen)
+        self.assertIsNone(plan(releases, [ONE, chosen], STATE, False))
+        self.assertIsNone(plan(releases, [LATEST + "-raymond-branch"], None, False))
+        self.assertEqual(plan(releases, [ONE, chosen], STATE, True)[1],
+                         LATEST + "-raymond-branch-0.2")
+
+    def test_mixed_channels_drafts_and_ties(self):
+        stable = dict(release("v0.1.18", 3), id=4)
+        releases = [stable, release(LATEST, 3), dict(release("v0.1.19", 5), draft=True),
+                    dict(release("v0.1.20", 6), published_at=None), release("v1.0.0-preview", 7)]
+        self.assertEqual(plan(releases, [ONE], STATE, False)[0], stable)
+        self.assertIsNone(plan(releases, ["v0.1.18-raymond-branch-0.1"], STATE, False))
+        self.assertIsNone(plan(releases[2:], [], None, False))
 
     def test_first(self):
         self.assertEqual(plan([release(BASE)], [], None, True)[1], ONE)

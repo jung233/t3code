@@ -2,13 +2,15 @@ name: Raymond branch releases
 # Preserve the complete official Nightly or stable version in every tag.
 # The branch starts at 0.1. Fork product releases advance its second number.
 # Official syncs and rebuilds keep the current branch revision.
+# Each daily check selects the newest published official release and skips earlier ones.
+# Merge its exact tag commit into meshdesk before building and verify it again at publication.
 # Example: v0.1.17-nightly.20261218.6399-raymond-branch-0.1
 on:
   push:
     branches: [meshdesk]
     paths: ["apps/**", "packages/**", "native/**", "scripts/**", "patches/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.ts", "turbo.json"]
   schedule:
-    - cron: "17,47 * * * *"
+    - cron: "17 0 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +26,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    name: Select the next upstream release
+    name: Select the latest official release and verify its merge
+    concurrency:
+      group: raymond-upstream-main
+      cancel-in-progress: false
     if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
     runs-on: ubuntu-24.04
     permissions:
@@ -42,8 +47,8 @@ jobs:
         with:
           ref: meshdesk
           sparse-checkout: .github/raymond
-      - name: Verify independent official and branch version changes
-        run: python3 .github/raymond/test_versioning.py
+      - name: Check release selection, versioning and commit ancestry
+        run: python3 -m unittest discover -s .github/raymond -p 'test_*.py' -v
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -451,6 +456,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          fetch-depth: 0
           sparse-checkout: .github/raymond
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

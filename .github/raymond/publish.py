@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess as sp
 import tempfile
+from upstream import verify_publication
 from versioning import RELEASE, feed_files
 
 def run(*cmd, data=None, env=None):
@@ -59,7 +60,8 @@ def publish():
     assert os.environ["GITHUB_REPOSITORY"] == repo
     git("config", "user.name", "github-actions[bot]")
     git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-    git("fetch", "--no-tags", "--depth=1", "origin", source)
+    git("fetch", "--no-tags", "origin", source)
+    verify_publication(parts["official"], source, upstream, branch_commit)
     migrations = git("ls-tree", "--name-only", source + ":apps/server/src/persistence/Migrations")
     migration = max(int(m) for m in re.findall(r"^(\d+)_\w+\.ts$", migrations, re.M))
     folder = Path("assets")
@@ -118,6 +120,7 @@ def publish():
         if assets.get(name) != "sha256:" + sha:
             raise RuntimeError("GitHub digest mismatch for " + name)
     if release["isDraft"]:
+        verify_publication(parts["official"], source, upstream, branch_commit)
         run("gh", "release", "edit", tag, "--draft=false",
             "--latest=" + ("true" if track == "latest" else "false"))
     update_feed(feed_files(track, files, version), version)
