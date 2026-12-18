@@ -524,6 +524,28 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+export const MeshCommand = Schema.Struct({
+  action: Schema.Literals(["status", "enable", "disable", "login", "logout", "approve", "deny", "revoke"]),
+  id: Schema.optionalKey(Schema.String),
+});
+export type MeshCommand = typeof MeshCommand.Type;
+
+export const MeshStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  phase: Schema.String,
+  url: Schema.optionalKey(Schema.String),
+  loginUrl: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+  peers: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    code: Schema.String,
+    allowed: Schema.Boolean,
+    sessionPrefix: Schema.optionalKey(Schema.String),
+  })),
+});
+export type MeshStatus = typeof MeshStatus.Type;
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
@@ -1216,6 +1238,7 @@ export interface DesktopBridge {
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
+  meshCommand?: (command: MeshCommand) => Promise<MeshStatus>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;

@@ -1,0 +1,137 @@
+//go:build meshcheck
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jung233/t3code/mesh/internal/node"
+	mesh "github.com/jung233/t3code/mesh/mobile"
+	"tailscale.com/net/netns"
+	"tailscale.com/tsnet"
+	"tailscale.com/tstest/integration"
+	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/logger"
+)
+
+func TestPrivateTailnetPairing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	defer cancel()
+	netns.SetEnabled(false)
+	t.Cleanup(func() { netns.SetEnabled(true) })
+	control := &testcontrol.Server{DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"), Logf:logger.Discard}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.Start()
+	t.Cleanup(control.HTTPTestServer.Close)
+	newNode := func(name string) *tsnet.Server {
+		s, err := node.New(t.TempDir(), name, base64.StdEncoding.EncodeToString(make([]byte, 32)), func(string){})
+		if err != nil { t.Fatal(err) }
+		s.ControlURL = control.HTTPTestServer.URL
+		return s
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.Header.Get("X-T3-Mesh-Grant")) != 64 || r.Header.Get("X-Forwarded-Proto") != "http" ||
+			r.Header.Get("Tailscale-User-Login") != "" || !node.Pinned(r.Host) {
+			http.Error(w,"invalid gateway headers",http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/socket" {
+			io.WriteString(w, "paired-device")
+			return
+		}
+		ws, err := websocket.Accept(w,r,nil)
+		if err != nil { t.Error(err); return }
+		defer ws.CloseNow()
+		for {
+			kind, data, err := ws.Read(ctx)
+			if err != nil { return }
+			if err := ws.Write(ctx,kind,data); err != nil { return }
+		}
+	}))
+	t.Cleanup(backend.Close)
+	upstream, _ := url.Parse(backend.URL)
+	host := newNode("computer")
+	t.Cleanup(func() { host.Close() })
+	g := &gate{server:host, store:host.Store, peers:map[string]peer{}, conns:map[net.Conn]string{}, out:json.NewEncoder(io.Discard)}
+	ended := make(chan error,1)
+	go func() { ended <- g.serve(ctx,upstream) }()
+	var origin string
+	for origin == "" {
+		select {
+		case err := <-ended: t.Fatalf("host failed: %v", err)
+		case <-ctx.Done(): t.Fatal("host login timed out")
+		case <-time.After(100*time.Millisecond):
+			g.Lock()
+			origin = g.state.URL
+			g.Unlock()
+		}
+	}
+	address, err := url.Parse(origin)
+	if err != nil || !node.Pinned(address.Host) { t.Fatal("expected private TLS pairing") }
+	phone := newNode("phone")
+	mesh.StartFixture(ctx, phone, address.Host)
+	t.Cleanup(mesh.Stop)
+	var mobile struct { Phase string; Port int; Code string }
+	for mobile.Port == 0 {
+		if err := json.Unmarshal([]byte(mesh.Status()),&mobile); err != nil { t.Fatal(err) }
+		if mobile.Phase == "error" { t.Fatal("mobile startup failed") }
+		select {
+		case <-ctx.Done(): t.Fatal("mobile login timed out")
+		case <-time.After(100*time.Millisecond):
+		}
+	}
+	p, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d",mobile.Port))
+	client := &http.Client{Transport:&http.Transport{Proxy:http.ProxyURL(p)}}
+	t.Cleanup(client.CloseIdleConnections)
+	get := func(target string) (int,string) {
+		req, _ := http.NewRequestWithContext(ctx,http.MethodGet,target,nil)
+		req.Header.Set("X-T3-Mesh-Grant","forged")
+		req.Header.Set("Tailscale-User-Login","untrusted")
+		res, err := client.Do(req)
+		if err != nil { t.Fatal(err) }
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil { t.Fatal(err) }
+		return res.StatusCode,string(body)
+	}
+	if code, _ := get("http://example.org/"); code != http.StatusForbidden { t.Fatal("unexpected route") }
+	for {
+		code, body := get(origin+"/.well-known/t3/environment")
+		if code == http.StatusForbidden { break }
+		if code != http.StatusBadGateway { t.Fatalf("approval gate returned %d: %s",code,body) }
+		select {
+		case <-ctx.Done(): t.Fatal("peer discovery timed out")
+		case <-time.After(200*time.Millisecond):
+		}
+	}
+	g.Lock()
+	var target peer
+	for _, p := range g.peers { target = p }
+	g.Unlock()
+	if target.ID == "" || target.Allowed || target.Code != mobile.Code { t.Fatalf("device identity mismatch: %q vs %q",target.Code,mobile.Code) }
+	g.update(command{Action:"approve",ID:target.ID})
+	if code, body := get(origin+"/.well-known/t3/environment"); code != 200 || body != "paired-device" {
+		t.Fatalf("approved HTTP request returned %d: %s", code,body)
+	}
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(origin,"http")+"/socket", &websocket.DialOptions{HTTPClient:client})
+	if err != nil { t.Fatal(err) }
+	defer ws.CloseNow()
+	if err := ws.Write(ctx,websocket.MessageText,[]byte("paired")); err != nil { t.Fatal(err) }
+	if _, msg, err := ws.Read(ctx); err != nil || string(msg) != "paired" { t.Fatalf("socket echo: %s %v",msg,err) }
+	g.update(command{Action:"revoke",ID:target.ID})
+	if _, _, err := ws.Read(ctx); err == nil || ctx.Err() != nil { t.Fatal("expected socket close on revocation") }
+	if code, _ := get(origin+"/.well-known/t3/environment"); code != http.StatusForbidden { t.Fatal("device could reconnect after revocation") }
+	t.Log("Private TLS, device code, allowlist, HTTP, WebSocket and revocation verified")
+}

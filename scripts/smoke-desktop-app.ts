@@ -112,6 +112,34 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (process.env.T3CODE_VERIFY_EMBEDDED === "1" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
+      step = "opening the embedded network controls in Sharing & access";
+      await page.evaluate(() => { window.location.hash = "/settings/access"; });
+      const toggle = page.getByRole("switch", { name: "Embedded Tailscale", exact: true });
+      await toggle.waitFor({ timeout: STEP_TIMEOUT_MS });
+      if (await toggle.isChecked()) throw new Error("Expected opt-in on a new installation");
+      await toggle.click({ timeout: STEP_TIMEOUT_MS });
+      step = "checking the login prompt and private helper";
+      await page.getByText("Sign in to your existing tailnet.", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.getByRole("button", { name: "Sign in", exact: true }).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page.evaluate(async () => {
+        type Bridge = {
+          meshCommand: (command: { action: "status" | "enable" | "disable" }) =>
+            Promise<{ phase: string; enabled: boolean; loginUrl?: string; error?: string }>;
+        };
+        const bridge = (window as unknown as { desktopBridge: Bridge }).desktopBridge;
+        const state = await bridge.meshCommand({ action: "status" });
+        if (!state.enabled || state.phase !== "login" || !state.loginUrl ||
+            new URL(state.loginUrl).origin !== "https://login.tailscale.com") {
+          throw new Error("Embedded sign-in state " + state.phase + " " + (state.error ?? ""));
+        }
+      });
+      step = "checking shutdown from Sharing & access";
+      await toggle.click({ timeout: STEP_TIMEOUT_MS });
+      await page.getByText("Use a private node just for this app.", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+      if (await toggle.isChecked()) throw new Error("Expected the private node to stop");
+      console.log("Packaged desktop bridge, opt-in, sign-in prompt and shutdown verified.");
+    }
   } catch (error) {
     try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
