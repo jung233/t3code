@@ -20,6 +20,9 @@ if len(sys.argv) == 1:
             not name.endswith((".ts", ".tsx", ".js", ".kt", ".swift", "/package.json"))):
             continue
         check(name, Path(name).read_bytes())
+    for entry in ("apps/web/src/appInit.tsx", "apps/web/src/components/chat/useComposerSend.ts"):
+        if "GitHubStarPrompt" in Path(entry).read_text():
+            raise SystemExit("Review prompt counters in " + entry)
     analytics = Path("apps/server/src/telemetry/AnalyticsService.ts").read_text()
     if re.search(r"HttpClient|fetch\(|https?://|Queue\.|forkScoped|node:http|axios", analytics):
         raise SystemExit("Review changes to the local-only analytics service")
