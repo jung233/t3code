@@ -122,6 +122,24 @@ def pair_on_private_network(directory, nodes, activity):
                 time.sleep(2)
                 if (directory / "websocket").exists():
                     print("Verified Android restored its node, approval and session after a cold start", flush=True)
+                    pid = adb("shell", "pidof", APP)
+                    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                    # The app suspends its private node after 90 seconds in the background.
+                    time.sleep(100)
+                    if adb("shell", "pidof", APP) != pid:
+                        raise RuntimeError("The emulator evicted the app in the background")
+                    (directory / "websocket").unlink(missing_ok=True)
+                    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c",
+                        "android.intent.category.LAUNCHER", "-n", activity, timeout=90)
+                    for _ in range(45):
+                        if (directory / "websocket").exists():
+                            if adb("shell", "pidof", APP) != pid:
+                                raise RuntimeError("Unexpected app restart during resume")
+                            print("Verified Android restored the authenticated socket after suspension in the same process", flush=True)
+                            break
+                        time.sleep(2)
+                    else:
+                        raise RuntimeError("The session remained disconnected after foregrounding")
                     return
                 if not adb("shell", "pidof", APP):
                     raise RuntimeError("Android process stopped while restoring the session")
