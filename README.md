@@ -48,6 +48,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 
 - **Local diagnostics.** Product analytics, device identification, relay trace uploads, mobile crash reporting and automatic agent feedback are disabled. The app also skips the GitHub star prompt and message counter.
 - **Windows upgrades.** Keep the Nightly installation, projects, settings, conversations and WSL integration. The built-in updater reads this fork’s releases.
+- **Mixed installations.** Official and Raymond hosts compare the full upstream version, including the Nightly date and build number. Two Raymond hosts also compare the branch revision.
 - **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
 - **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. The daily release check selects the newest published Nightly or stable version and skips intermediate releases. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
 

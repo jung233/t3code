@@ -1,5 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareT3Versions } from "@t3tools/shared/t3Version";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -42,7 +42,7 @@ type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 function isRecoveryUpdate(update: DesktopUpdateState, version: string) {
   return (
     version !== update.notAppliedVersion &&
-    compareSemverVersions(version, update.currentVersion) > 0
+    compareT3Versions(version, update.currentVersion) > 0
   );
 }
 

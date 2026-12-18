@@ -186,6 +186,12 @@ jobs:
       - name: Check system Tailscale route ownership
         working-directory: packages/tailscale
         run: vp test run src/tailscale.test.ts
+      - name: Check official and Raymond update targets
+        run: |
+          (cd packages/shared && vp test run src/t3Version.test.ts src/semver.test.ts src/cliRelease.test.ts)
+          (cd apps/web && vp test run src/versionSkew.test.ts src/components/sidebar/updateEverything.logic.test.ts)
+          (cd apps/server && vp test run src/serviceLauncher.test.ts -t 'orders exact semantic versions')
+          (cd apps/desktop && vp test run src/updates/DesktopRemoteUpdates.test.ts)
       - name: Build desktop and web
         env:
           APP_VERSION: ${{ env.DESKTOP_VERSION }}
@@ -371,7 +377,7 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: |
-          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts
+          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts
           pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK
