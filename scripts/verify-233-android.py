@@ -33,16 +33,20 @@ def screen():
 def verify():
     print("Supported ABIs", adb("shell", "getprop", "ro.product.cpu.abilist"), flush=True)
     print(adb("install", "-r", sys.argv[1], timeout=120), flush=True)
-    activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", APP).splitlines()[-1]
+    activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
+                   "-c", "android.intent.category.LAUNCHER", APP).splitlines()[-1]
     if not activity.startswith(APP + "/"):
         raise RuntimeError("Launcher activity missing")
     adb("logcat", "-c")
-    print(adb("shell", "am", "start", "-W", "-n", activity, timeout=90), flush=True)
+    print(adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+              "-n", activity, timeout=90), flush=True)
     end = time.monotonic() + 120
     last_screen = []
     activated = False
     while time.monotonic() < end:
         time.sleep(2)
+        if subprocess.run(["adb", "shell", "pidof", APP], stdout=subprocess.DEVNULL).returncode:
+            raise RuntimeError("Android process stopped")
         try:
             nodes = screen()
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -79,6 +83,9 @@ def verify():
 try:
     verify()
 except Exception:
-    report = adb("logcat", "-d", "-t", "500", "AndroidRuntime:E", "ReactNativeJS:E", "Go:E", "libc:F", "DEBUG:E", "*:S")
-    print(re.sub(r"https?://\S+", "[url]", report)[-4500:])
+    report = adb("logcat", "-d", "-b", "all")
+    selected = [line[:480] for line in report.splitlines()
+                if re.search(r"com\.t3tools\.t3code|FATAL EXCEPTION|Fatal signal|AndroidRuntime:|ReactNativeJS:|NativeBridge|linker :|E SoLoader|libndk_translation|F DEBUG\s|UnsatisfiedLinkError|JNI DETECTED|Caused by:|panic:", line)]
+    print(re.sub(r"https?://\S+", "[url]", "\n".join(selected))[-16000:])
+    print(adb("shell", "dumpsys", "activity", "exit-info", APP)[:2500])
     raise
