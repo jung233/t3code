@@ -921,7 +921,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       ? {
           id: "meshdesk-embedded:" + mesh.url,
           provider: { id: "meshdesk", label: "Tailscale · raymond-branch", kind: "private-network", isAddon: false },
-          label: gt`Embedded Tailscale`,
+          label: mesh.system ? gt`Reuse system Tailscale` : gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
           wsBaseUrl: mesh.url.replace(/^http/u, "ws"),
           source: "desktop-core",
@@ -1233,10 +1233,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   const renderTailscaleRow = () => (
     <SettingsRow
-      title={gt`Reuse system Tailscale`}
+      title={gt`Tailscale HTTPS Serve`}
       description={
         mesh?.enabled
-          ? gt`Turn off Embedded Tailscale to use this computer’s existing Tailscale service.`
+          ? gt`Turn off the active private link to switch to HTTPS Serve.`
           : tailscaleHttpsEndpoint?.status === "available"
           ? tailscaleHttpsEndpoint.httpBaseUrl
           : tailscaleEnabled
@@ -1253,7 +1253,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             if (!checked) handleStartTailscaleServeDisable();
             else if (tailscaleHttpsEndpoint) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
           }}
-          aria-label={gt`Reuse system Tailscale`}
+          aria-label={gt`Tailscale HTTPS Serve`}
         />
       }
       managed={tailscaleEnabled ? undefined : remoteClientsDenial}
@@ -1510,10 +1510,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {mesh && mesh.phase !== "unavailable" ? (
                   <>
                     <SettingsRow
+                      title={gt`Reuse system Tailscale`}
+                      description={
+                        mesh.system ? mesh.error || meshError || (mesh.phase === "online"
+                          ? gt`Private TLS · Scan with Embedded Tailscale on Android.`
+                          : gt`Connecting…`)
+                        : mesh.enabled ? gt`Turn off Embedded Tailscale to use the existing service.`
+                        : tailscaleEnabled ? gt`Turn off HTTPS Serve to switch to a private link.`
+                        : gt`Use this PC’s Tailscale account and approve phones here. Private TLS on TCP 443.`
+                      }
+                      control={<Switch
+                        aria-label={gt`Reuse system Tailscale`}
+                        checked={mesh.enabled && mesh.system === true}
+                        disabled={meshBusy || isUpdatingTailscaleServe || (mesh.enabled
+                          ? !mesh.system : tailscaleEnabled || Boolean(remoteClientsDenial))}
+                        onCheckedChange={(checked) => void changeMesh({ action: checked ? "reuse" : "disable" })}
+                      />}
+                    />
+                    <SettingsRow
                       title={gt`Embedded Tailscale`}
                       description={
-                        mesh.error || meshError || (tailscaleEnabled
-                          ? gt`Turn off Reuse system Tailscale to switch to the embedded node.`
+                        mesh.system ? gt`Turn off Reuse system Tailscale to switch to the embedded node.`
+                        : mesh.error || meshError || (tailscaleEnabled
+                          ? gt`Turn off HTTPS Serve to switch to the embedded node.`
                           : mesh.phase === "online" ? (mesh.url?.endsWith(".t3mesh.invalid")
                             ? gt`Private TLS · Scan with Embedded Tailscale on Android.` : mesh.url)
                           : mesh.phase === "login" ? gt`Sign in to your existing tailnet.`
@@ -1521,8 +1540,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       }
                       control={<Switch
                         aria-label={gt`Embedded Tailscale`}
-                        checked={mesh.enabled}
-                        disabled={meshBusy || isUpdatingTailscaleServe || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
+                        checked={mesh.enabled && !mesh.system}
+                        disabled={meshBusy || isUpdatingTailscaleServe || Boolean(mesh.system) || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
                         onCheckedChange={(checked) => void changeMesh({ action: checked ? "enable" : "disable" })}
                       />}
                     />
@@ -1532,8 +1551,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         description={gt`Create a pairing link under Authorized clients. Scan it on your phone and approve the device here.`}
                         control={<div className="flex flex-wrap gap-2">
                           {mesh.loginUrl ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "login" })}>{gt`Sign in`}</Button> : null}
-                          {mesh.phase === "error" ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "enable" })}>{gt`Retry`}</Button> : null}
-                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: "logout" })}>{gt`Sign out`}</Button>
+                          {mesh.phase === "error" ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: mesh.system ? "reuse" : "enable" })}>{gt`Retry`}</Button> : null}
+                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: "logout" })}>{mesh.system ? gt`Forget T3 Code devices` : gt`Sign out`}</Button>
                         </div>}
                       />
                     ) : null}

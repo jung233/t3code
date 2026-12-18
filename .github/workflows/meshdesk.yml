@@ -56,7 +56,7 @@ jobs:
           cache-dependency-path: packages/mesh/go.mod
       - name: Pair two app nodes through an isolated test control server
         working-directory: packages/mesh
-        run: go test -mod=mod -tags meshcheck,ts_omit_logtail -run '^TestPrivateTailnetPairing$' -count=1 -timeout=2m -v ./cmd/mesh-host
+        run: go test -mod=mod -tags meshcheck,ts_omit_logtail -run '^TestPrivateTailnetPairing$' -count=1 -timeout=3m -v ./cmd/mesh-host
       - uses: ./.github/actions/setup-ci-deps
         if: always()
         with:

@@ -527,13 +527,14 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
 ]);
 
 export const MeshCommand = Schema.Struct({
-  action: Schema.Literals(["status", "enable", "disable", "login", "logout", "approve", "deny", "revoke"]),
+  action: Schema.Literals(["status", "enable", "reuse", "disable", "login", "logout", "approve", "deny", "revoke"]),
   id: Schema.optionalKey(Schema.String),
 });
 export type MeshCommand = typeof MeshCommand.Type;
 
 export const MeshStatus = Schema.Struct({
   enabled: Schema.Boolean,
+  system: Schema.optionalKey(Schema.Boolean),
   phase: Schema.String,
   url: Schema.optionalKey(Schema.String),
   loginUrl: Schema.optionalKey(Schema.String),

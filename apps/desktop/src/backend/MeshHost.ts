@@ -19,28 +19,28 @@ export function enabled() {
   return state.enabled;
 }
 
-function start() {
+function start(system = false) {
   if (!config || child) return;
   mkdirSync(config.dir, { recursive: true, mode: 0o700 });
   if (!safeStorage.isEncryptionAvailable()) throw new Error("Unlock Windows credential storage to continue.");
-  const keyPath = join(config.dir, "network.key");
+  const keyPath = join(config.dir, system ? "system.key" : "network.key");
   if (!existsSync(keyPath)) {
     writeFileSync(keyPath, safeStorage.encryptString(randomBytes(32).toString("base64")), { flag: "wx", mode: 0o600 });
   }
   const key = safeStorage.decryptString(readFileSync(keyPath));
-  writeFileSync(config.flag, "1", { mode: 0o600 });
-  state = { enabled: true, phase: "starting", peers: [] };
+  writeFileSync(config.flag, system ? "system" : "1", { mode: 0o600 });
+  state = { enabled: true, system, phase: "starting", peers: [] };
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     /^(systemroot|windir|temp|tmp|localappdata|appdata|userprofile|programdata|homedrive|homepath|path)$/iu.test(k),
   ));
-  const proc = spawn(config.exe, ["--state", config.dir, "--upstream", config.url], {
+  const proc = spawn(config.exe, ["--state", config.dir, "--upstream", config.url, ...(system ? ["--system"] : [])], {
     windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env,
   });
   child = proc;
   function failed() {
     if (child !== proc) return;
     child = undefined;
-    state = { ...state, phase: "error", error: state.error ?? "Embedded Tailscale stopped. Retry to reconnect.", peers: [] };
+    state = { ...state, phase: "error", error: state.error ?? "The private link stopped. Retry to reconnect.", peers: [] };
   }
   proc.once("error", failed);
   proc.once("exit", failed);
@@ -50,7 +50,7 @@ function start() {
   lines.on("line", (line) => {
     if (child !== proc) return;
     try {
-      const reply = Schema.decodeUnknownSync(MeshStatus)({ ...JSON.parse(line), enabled: true });
+      const reply = Schema.decodeUnknownSync(MeshStatus)({ ...JSON.parse(line), enabled: true, system });
       if (reply.url && !/^https:\/\/[a-z0-9.-]+\.ts\.net$/u.test(reply.url) &&
           !/^http:\/\/[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid$/u.test(reply.url)) throw new Error();
       state = reply;
@@ -67,7 +67,7 @@ export function initialize(stateDir: string, resources: string, port: number, sy
   config = { dir, exe, url: `http://127.0.0.1:${port}`, flag: join(dir, "enabled") };
   state = off;
   if (!systemServe && existsSync(config.flag)) {
-    try { start(); }
+    try { start(readFileSync(config.flag, "utf8").trim() === "system"); }
     catch { state = { ...off, phase: "error", error: "Check the private network state folder." }; }
   }
 }
@@ -96,17 +96,22 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
     case "status":
       return state;
     case "enable":
+    case "reuse":
       if (systemServe) throw new Error("Turn off system Tailscale HTTPS first.");
+      if (state.enabled && Boolean(state.system) !== (input.action === "reuse")) {
+        throw new Error("Turn off the active Tailscale mode before switching.");
+      }
       if (state.phase === "error") await stop(false);
-      start();
+      start(input.action === "reuse");
       break;
     case "disable":
     case "logout": {
+      const system = state.system === true;
       rmSync(config.flag, { force: true });
-      await stop(input.action === "logout");
+      await stop(input.action === "logout" && !system);
       if (input.action === "logout") {
-        rmSync(join(config.dir, "node"), { recursive: true, force: true });
-        rmSync(join(config.dir, "network.key"), { force: true });
+        rmSync(join(config.dir, system ? "system" : "node"), { recursive: true, force: true });
+        rmSync(join(config.dir, system ? "system.key" : "network.key"), { force: true });
       }
       break;
     }

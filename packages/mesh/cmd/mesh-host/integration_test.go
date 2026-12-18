@@ -27,6 +27,11 @@ import (
 )
 
 func TestPrivateTailnetPairing(t *testing.T) {
+	t.Run("embedded", func(t *testing.T) { verifyPrivatePairing(t, false) })
+	t.Run("system", func(t *testing.T) { verifyPrivatePairing(t, true) })
+}
+
+func verifyPrivatePairing(t *testing.T, reuse bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	netns.SetEnabled(false)
@@ -65,6 +70,23 @@ func TestPrivateTailnetPairing(t *testing.T) {
 	host := newNode("computer")
 	t.Cleanup(func() { host.Close() })
 	g := &gate{server:host, store:host.Store, peers:map[string]peer{}, conns:map[net.Conn]string{}, out:json.NewEncoder(io.Discard)}
+	if reuse {
+		st, err := host.Up(ctx)
+		if err != nil { t.Fatal(err) }
+		g.system, err = host.LocalClient()
+		if err != nil { t.Fatal(err) }
+		g.server = nil
+		g.store, err = node.OpenSystemStore(t.TempDir(), base64.StdEncoding.EncodeToString(make([]byte, 32)))
+		if err != nil { t.Fatal(err) }
+		g.listen = func(network, address string) (net.Listener, error) {
+			for _, ip := range st.TailscaleIPs {
+				if ip.Is4() && address == net.JoinHostPort(ip.String(), "443") {
+					return host.Listen(network, ":443")
+				}
+			}
+			return nil, fmt.Errorf("unexpected bind address %q", address)
+		}
+	}
 	ended := make(chan error,1)
 	go func() { ended <- g.serve(ctx,upstream) }()
 	var origin string

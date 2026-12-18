@@ -64,7 +64,7 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
   result: DesktopServerExposureStateSchema,
   handler: Effect.fn("desktop.ipc.serverExposure.setTailscaleServeEnabled")(function* (input) {
     if (input.enabled && MeshHost.enabled()) {
-      return yield* Effect.fail(new Error("Turn off Embedded Tailscale first."));
+      return yield* Effect.fail(new Error("Turn off the active T3 Code Tailscale mode first."));
     }
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;

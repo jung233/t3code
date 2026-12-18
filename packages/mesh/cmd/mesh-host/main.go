@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/jung233/t3code/mesh/internal/node"
+	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
@@ -62,6 +64,9 @@ type command struct {
 type gate struct {
 	sync.Mutex
 	server *tsnet.Server
+	system *local.Client
+	systemID string
+	listen func(string, string) (net.Listener, error)
 	store  ipn.StateStore
 	state  state
 	peers  map[string]peer
@@ -165,12 +170,28 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 			http.Error(w, "Invalid destination", http.StatusBadRequest)
 			return
 		}
-		lc, err := g.server.LocalClient()
-		if err != nil {
-			http.Error(w, "Unavailable", 503)
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		lc := g.system
+		if lc == nil {
+			var err error
+			lc, err = g.server.LocalClient()
+			if err != nil {
+				http.Error(w, "Unavailable", 503)
+				return
+			}
+		} else {
+			remote, addrErr := netip.ParseAddrPort(r.RemoteAddr)
+			if addrErr != nil || !tailnetV4.Contains(remote.Addr().Unmap()) {
+				http.Error(w, "Private network required", http.StatusForbidden)
+				return
+			}
+			status, err := lc.StatusWithoutPeers(ctx)
+			if err != nil || status.Self == nil || string(status.Self.ID) != g.systemID || status.BackendState != "Running" {
+				http.Error(w, "Check system Tailscale", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		who, err := lc.WhoIs(ctx, r.RemoteAddr)
 		cancel()
 		if err != nil || who == nil || who.Node == nil || who.Node.StableID == "" {
@@ -207,7 +228,32 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 	})
 }
 
+var tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
+
+func (g *gate) serveSystem(ctx context.Context, upstream *url.URL) error {
+	check, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	st, err := g.system.StatusWithoutPeers(check)
+	if err != nil || st.BackendState != "Running" || st.Self == nil || st.Self.ID == "" {
+		return errors.New("Connect this PC to Tailscale, then retry.")
+	}
+	var ip netip.Addr
+	for _, addr := range st.TailscaleIPs {
+		if tailnetV4.Contains(addr) { ip = addr; break }
+	}
+	if !ip.IsValid() { return errors.New("Waiting for this PC’s Tailscale IPv4 address.") }
+	g.systemID = string(st.Self.ID)
+	host, config, err := node.PrivateIdentity(g.store, g.systemID)
+	if err != nil { return errors.New("Could not open the private application certificate.") }
+	listen := g.listen
+	if listen == nil { listen = net.Listen }
+	ln, err := listen("tcp", net.JoinHostPort(ip.String(), "443"))
+	if err != nil { return errors.New("TCP 443 on this PC’s Tailscale address is busy. Check Tailscale Serve or use Embedded Tailscale.") }
+	return g.serveListener(ctx, upstream, "http://", host, tls.NewListener(ln, config))
+}
+
 func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
+	if g.system != nil { return g.serveSystem(ctx, upstream) }
 	st, err := node.Connect(ctx, g.server)
 	if err != nil {
 		return errors.New("Could not join the tailnet. Retry sign-in.")
@@ -231,7 +277,13 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 	if err != nil {
 		return errors.New("Unable to open the private HTTPS listener.")
 	}
+	return g.serveListener(ctx, upstream, scheme, host, ln)
+}
+
+func (g *gate) serveListener(ctx context.Context, upstream *url.URL, scheme, host string, ln net.Listener) error {
 	defer ln.Close()
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
 	proxy := upstreamProxy(upstream, host)
 	srv := &http.Server{
 		Handler: g.wrap(proxy, host), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
@@ -266,6 +318,7 @@ func upstreamProxy(upstream *url.URL, host string) *httputil.ReverseProxy {
 func main() {
 	dir := flag.String("state", "", "private state directory")
 	target := flag.String("upstream", "", "local HTTP endpoint")
+	system := flag.Bool("system", false, "use the existing Tailscale service")
 	flag.Parse()
 	u, err := url.Parse(*target)
 	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || !filepath.IsAbs(*dir) {
@@ -277,6 +330,11 @@ func main() {
 	g.state.Phase = "starting"
 	scan := bufio.NewScanner(os.Stdin)
 	if !scan.Scan() { return }
+	if *system {
+		g.system = new(local.Client)
+		g.store, err = node.OpenSystemStore(filepath.Join(*dir, "system"), scan.Text())
+		if err != nil { os.Exit(4) }
+	} else {
 	s, err := node.New(filepath.Join(*dir, "node"), "t3code-233-host", scan.Text(), func(link string) {
 		g.Lock()
 		defer g.Unlock()
@@ -290,10 +348,11 @@ func main() {
 	}
 	g.server = s
 	g.store = s.Store
+	defer s.Close()
+	}
 	if err := g.load(); err != nil {
 		os.Exit(3)
 	}
-	defer s.Close()
 	g.emit()
 	go func() {
 		if err := g.serve(ctx, u); err != nil && ctx.Err() == nil {
@@ -312,8 +371,9 @@ func main() {
 			break
 		}
 		if cmd.Action == "logout" {
+			if g.system != nil { break }
 			t, done := context.WithTimeout(ctx, 5*time.Second)
-			if lc, err := s.LocalClient(); err == nil {
+			if lc, err := g.server.LocalClient(); err == nil {
 				_ = lc.Logout(t)
 			}
 			done()

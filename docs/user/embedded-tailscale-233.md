@@ -12,14 +12,15 @@
 
 在 **Settings → Sharing & access** 选择一种方式。切换时先关闭当前模式，再开启目标模式。
 
-- **Reuse system Tailscale**　使用电脑现有 Tailscale 账号和服务。为 T3 Code 选择空闲 HTTPS 端口。网络管理员可在 Tailscale 中启用 HTTPS 并授权手机访问该端口。电脑上的 **Authorized clients** 管理应用会话。
+- **Reuse system Tailscale**　推荐给已登录 Tailscale 的电脑。沿用本机账号，T3 Code 仅在本机 Tailscale IPv4 地址的 TCP 443 提供私有 TLS。手机使用二维码中的公钥校验证书。允许手机访问该端口，在 **Device access** 批准或撤销设备。
 - **Embedded Tailscale**　T3 Code 使用专属节点。点 **Sign in** 登录，允许手机访问该节点的 TCP 443。用 **Device access** 批准或撤销设备。Windows 本机后端负责运行内嵌节点，WSL 运行时供 Linux 项目和终端使用。
+- **Tailscale HTTPS Serve**　已启用 Tailscale HTTPS 的网络可选用空闲端口及系统签发的证书。电脑上的 **Authorized clients** 管理应用会话。
 
 ## 用手机接入
 
 1. 打开 **Add environment**，启用 **Embedded Tailscale**，点 **Sign in to Tailscale** 加入电脑所在的网络。
 2. 在电脑的 **Authorized clients** 创建配对链接。手机扫描二维码，核对目标并点 **Allow host**。
-3. 电脑使用内嵌节点时，核对两端的八位设备码，在电脑点 **Approve**，再在手机点 **✓** 完成配对。电脑复用系统服务时，使用 HTTPS 地址和应用配对授权。
+3. 电脑使用 **Reuse system Tailscale** 或 **Embedded Tailscale** 时，核对两端的八位设备码，在电脑点 **Approve**，再在手机点 **✓** 完成配对。使用 **Tailscale HTTPS Serve** 时，通过 HTTPS 地址和应用配对授权。
 4. 切换电脑的连接方式或 HTTPS 端口后，为手机重新生成配对链接。回到前台时，手机会恢复已保存的节点和连接。
 
 ## 更新与隐私

@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"tailscale.com/ipn"
@@ -14,6 +15,11 @@ import (
 type sealedStore struct {
 	inner ipn.StateStore
 	cipher cipher.AEAD
+}
+
+func OpenSystemStore(dir, key string) (ipn.StateStore, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil { return nil, err }
+	return openStore(dir, key)
 }
 
 func openStore(dir, encodedKey string) (ipn.StateStore, error) {
