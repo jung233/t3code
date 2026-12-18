@@ -88,7 +88,7 @@ const TraceJson = Schema.NullOr(Schema.fromJsonString(FeedbackTrace));
 const encodeTrace = Schema.encodeEffect(TraceJson);
 const decodeTrace = Schema.decodeUnknownEffect(TraceJson);
 
-/** The mode rule: nothing while Off, and only approved reports while When I ask. */
+/** The server supplies the effective mode before trace assembly and again under the write lock. */
 export const allowedBy = (
   mode: AgentFeedbackMode,
   userRequested: boolean,
