@@ -11,7 +11,7 @@ env:
   T3CODE_MOBILE_UPDATES_ENABLED: "0"
   T3CODE_TELEMETRY_CHANNEL: dev
 concurrency:
-  group: t3-233-${{ github.ref }}
+  group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   core:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/cache@v5
         id: native
         with:
-          key: mesh-native-v1-${{ hashFiles('packages/mesh/**') }}
+          key: mesh-native-v2-${{ hashFiles('packages/mesh/**') }}
           path: |
             packages/mesh/mesh-host.exe
             packages/mesh/mesh.aar
@@ -52,6 +52,9 @@ jobs:
           go mod download
           go mod verify
           gofmt -w ./cmd ./internal ./mobile
+      - name: Check identity, access revocation and private TLS
+        if: steps.native.outputs.cache-hit != 'true'
+        run: go test -mod=readonly ./internal/node ./cmd/mesh-host
       - name: Compile embedded Windows host
         if: steps.native.outputs.cache-hit != 'true'
         run: |
@@ -189,7 +192,7 @@ jobs:
       - name: Build NSIS installer
         shell: bash
         run: |
-          node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 \
+          vp run dist:desktop:win:x64 \
             --skip-build --build-version "$DESKTOP_VERSION" --output-dir release \
             --wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-x64.tar.gz --verbose
 

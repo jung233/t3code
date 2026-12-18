@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -191,14 +192,22 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 	if err != nil {
 		return errors.New("Could not join the tailnet. Retry sign-in.")
 	}
-	if st.Self == nil || len(st.CertDomains) == 0 {
-		return errors.New("Enable MagicDNS and HTTPS certificates in the Tailscale admin console, then retry.")
+	if st.Self == nil || st.Self.ID == "" {
+		return errors.New("Waiting for a tailnet device identity. Retry after approval.")
 	}
 	host := strings.ToLower(strings.TrimSuffix(st.Self.DNSName, "."))
-	if !node.Host(host) {
-		return errors.New("Missing MagicDNS hostname. Check the tailnet DNS settings.")
+	scheme := "https://"
+	var ln net.Listener
+	if len(st.CertDomains) > 0 && node.Host(host) {
+		ln, err = g.server.ListenTLS("tcp", ":443")
+	} else {
+		var config *tls.Config
+		host, config, err = node.PrivateIdentity(g.server.Store, string(st.Self.ID))
+		if err != nil { return errors.New("Could not load the private certificate.") }
+		ln, err = g.server.Listen("tcp", ":443")
+		if err == nil { ln = tls.NewListener(ln, config) }
+		scheme = "http://"
 	}
-	ln, err := g.server.ListenTLS("tcp", ":443")
 	if err != nil {
 		return errors.New("Unable to open the private HTTPS listener.")
 	}
@@ -219,7 +228,7 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
 	}
 	g.Lock()
-	g.state = state{Phase: "online", URL: "https://" + host}
+	g.state = state{Phase: "online", URL: scheme + host}
 	g.emit()
 	g.Unlock()
 	return srv.Serve(ln)
@@ -240,7 +249,9 @@ func main() {
 	if err := g.load(); err != nil {
 		os.Exit(3)
 	}
-	s, err := node.New(filepath.Join(*dir, "node"), "t3code-233-host", func(link string) {
+	scan := bufio.NewScanner(os.Stdin)
+	if !scan.Scan() { return }
+	s, err := node.New(filepath.Join(*dir, "node"), "t3code-233-host", scan.Text(), func(link string) {
 		g.Lock()
 		defer g.Unlock()
 		if g.state.Phase != "online" {
@@ -262,7 +273,6 @@ func main() {
 			g.Unlock()
 		}
 	}()
-	scan := bufio.NewScanner(os.Stdin)
 	for scan.Scan() {
 		var cmd command
 		if json.Unmarshal(scan.Bytes(), &cmd) != nil {

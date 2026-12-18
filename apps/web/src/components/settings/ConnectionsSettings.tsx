@@ -908,10 +908,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           provider: { id: "meshdesk", label: "Tailscale · 233", kind: "private-network", isAddon: false },
           label: gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
-          wsBaseUrl: mesh.url.replace(/^https:/u, "wss:"),
+          wsBaseUrl: mesh.url.replace(/^http/u, "ws"),
           source: "desktop-core",
           reachability: "private-network",
-          compatibility: { hostedHttpsApp: "compatible", desktopApp: "compatible" },
+          compatibility: mesh.url.endsWith(".t3mesh.invalid")
+            ? { hostedHttpsApp: "requires-configuration", desktopApp: "unknown" }
+            : { hostedHttpsApp: "compatible", desktopApp: "compatible" },
           status: "available",
           isDefault: true,
         }
@@ -1495,7 +1497,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       description={
                         mesh.error || meshError || (tailscaleEnabled
                           ? gt`Turn off Tailscale HTTPS to switch to the embedded node.`
-                          : mesh.phase === "online" ? mesh.url
+                          : mesh.phase === "online" ? (mesh.url?.endsWith(".t3mesh.invalid")
+                            ? gt`Private TLS · Scan with the 233 Android app.` : mesh.url)
                           : mesh.phase === "login" ? gt`Sign in to your existing tailnet.`
                           : mesh.enabled ? gt`Connecting…` : gt`Use a private node just for this app.`)
                       }

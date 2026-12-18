@@ -94,9 +94,11 @@ private object MeshRoute {
     ProxySelector.setDefault(object : ProxySelector() {
       override fun select(uri: URI): List<Proxy> {
         val host = uri.host?.lowercase()
-        if (enabled && host != null && host in hosts) {
+        val privateRoute = host?.endsWith(".t3mesh.invalid") == true
+        if (privateRoute || (enabled && host != null && host in hosts)) {
           val tls = (uri.scheme == "https" || uri.scheme == "wss") && (uri.port == -1 || uri.port == 443)
-          val port = if (tls && started) JSONObject(Mesh.status()).optInt("port") else 0
+          val local = privateRoute && (uri.scheme == "http" || uri.scheme == "ws") && (uri.port == -1 || uri.port == 80)
+          val port = if (enabled && host in hosts && (tls || local) && started) JSONObject(Mesh.status()).optInt("port") else 0
           return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", if (port in 1..65535) port else 1)))
         }
         return previous?.select(uri) ?: listOf(Proxy.NO_PROXY)
@@ -113,7 +115,7 @@ private object MeshRoute {
     try {
       go.Seq.setContext(context)
       interfaces()
-      Mesh.start(directory.absolutePath, JSONArray(hosts.sorted()).toString())
+      Mesh.start(directory.absolutePath, JSONArray(hosts.sorted()).toString(), NodeKey.open(directory))
       started = true
       if (!watching) {
         watching = runCatching { connectivity.registerDefaultNetworkCallback(changes) }.isSuccess
@@ -134,7 +136,9 @@ private object MeshRoute {
 
   @Synchronized fun configure(on: Boolean, requested: List<String>): String {
     val next = requested.map { it.lowercase() }.toSet()
-    require(next.size <= 128 && next.all { it.length <= 253 && Regex("([a-z0-9-]+[.]){2,}ts[.]net").matches(it) })
+    require(next.size <= 128 && next.all { it.length <= 253 &&
+      (Regex("([a-z0-9-]+[.]){2,}ts[.]net").matches(it) ||
+       Regex("[a-z2-7]{52}[.]n[0-9a-f]{24}[.]t3mesh[.]invalid").matches(it)) })
     if (!on || !next.containsAll(hosts)) stop()
     hosts = next
     enabled = on
@@ -173,6 +177,7 @@ private object MeshRoute {
     started = false
     failure = null
     directory.deleteRecursively()
+    NodeKey.forget()
   }
 }
 

@@ -1,9 +1,10 @@
 import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { shell } from "electron";
+import { safeStorage, shell } from "electron";
 import * as Schema from "effect/Schema";
 import { MeshStatus, type MeshCommand } from "@t3tools/contracts";
 
@@ -21,6 +22,12 @@ export function enabled() {
 function start() {
   if (!config || child) return;
   mkdirSync(config.dir, { recursive: true, mode: 0o700 });
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Unlock Windows credential storage to continue.");
+  const keyPath = join(config.dir, "network.key");
+  if (!existsSync(keyPath)) {
+    writeFileSync(keyPath, safeStorage.encryptString(randomBytes(32).toString("base64")), { flag: "wx", mode: 0o600 });
+  }
+  const key = safeStorage.decryptString(readFileSync(keyPath));
   writeFileSync(config.flag, "1", { mode: 0o600 });
   state = { enabled: true, phase: "starting", peers: [] };
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
@@ -38,12 +45,14 @@ function start() {
   proc.once("error", failed);
   proc.once("exit", failed);
   proc.stdin.on("error", () => { if (child === proc) proc.kill(); });
+  proc.stdin.write(key + "\n");
   const lines = createInterface({ input: proc.stdout });
   lines.on("line", (line) => {
     if (child !== proc) return;
     try {
       const reply = Schema.decodeUnknownSync(MeshStatus)({ ...JSON.parse(line), enabled: true });
-      if (reply.url && !/^https:\/\/[a-z0-9.-]+\.ts\.net$/u.test(reply.url)) throw new Error();
+      if (reply.url && !/^https:\/\/[a-z0-9.-]+\.ts\.net$/u.test(reply.url) &&
+          !/^http:\/\/[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid$/u.test(reply.url)) throw new Error();
       state = reply;
     } catch {
       proc.kill();
@@ -98,6 +107,7 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
       if (input.action === "logout") {
         rmSync(join(config.dir, "node"), { recursive: true, force: true });
         rmSync(join(config.dir, "devices.json"), { force: true });
+        rmSync(join(config.dir, "network.key"), { force: true });
       }
       break;
     }

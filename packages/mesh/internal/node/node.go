@@ -15,11 +15,13 @@ import (
 
 var loginLink = regexp.MustCompile("https://login[.]tailscale[.]com/[a-zA-Z0-9_?&/%=.-]+")
 
-func New(dir, hostname string, login func(string)) (*tsnet.Server, error) {
+func New(dir, hostname, key string, login func(string)) (*tsnet.Server, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	s := &tsnet.Server{Dir: dir, Hostname: hostname}
+	store, err := openStore(dir, key)
+	if err != nil { return nil, err }
+	s := &tsnet.Server{Dir: dir, Hostname: hostname, Store: store}
 	s.UserLogf = func(format string, args ...any) {
 		link := loginLink.FindString(fmt.Sprintf(format, args...))
 		if u, err := url.Parse(link); err == nil && u.Host == "login.tailscale.com" {

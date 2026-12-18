@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Pressable, Switch, View } from "react-native";
 import { useGT } from "gt-react-native";
@@ -27,8 +27,10 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
   const { host } = parsePairingUrl(pairingUrl);
   let address: URL;
   try { address = new URL(host); } catch { return true; }
-  if (address.protocol !== "https:" || !address.hostname.endsWith(".ts.net")) return true;
+  const pinned = address.protocol === "http:" && /^[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid$/u.test(address.hostname);
+  if (!pinned && (address.protocol !== "https:" || !address.hostname.endsWith(".ts.net"))) return true;
   const state = await snapshot();
+  if (pinned && !state.enabled) throw new Error("Enable Embedded Tailscale to use this private pairing link.");
   if (!state.enabled) return true;
   if (address.port || address.username || address.password) {
     throw new Error("Embedded Tailscale uses the host’s HTTPS address on port 443.");
@@ -36,7 +38,7 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
   if (state.phase !== "online") throw new Error("Finish signing in to Tailscale, then connect again.");
   if (!state.hosts.includes(address.hostname)) {
     const approved = await new Promise<boolean>((resolve) =>
-      Alert.alert("Embedded Tailscale", address.hostname, [
+      Alert.alert("Embedded Tailscale", pinned ? "Private TLS · " + address.hostname.slice(0, 12) : address.hostname, [
         { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
         { text: "Allow host", onPress: () => resolve(true) },
       ], { cancelable: true, onDismiss: () => resolve(false) }),
@@ -45,10 +47,13 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
     const updated: MeshState = JSON.parse(await native.configure(true, [...state.hosts, address.hostname]));
     if (updated.phase !== "online") throw new Error(updated.error ?? "Wait for Tailscale, then retry.");
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
   const response = await fetch(new URL("/.well-known/t3/environment", address).href, {
     headers: { "Cache-Control": "no-store" },
     redirect: "error",
-  });
+    signal: controller.signal,
+  }).finally(() => clearTimeout(timer));
   if (response.status === 403) {
     throw new Error("Approve this phone under Sharing & access on the computer, then tap Connect again.");
   }
@@ -118,7 +123,7 @@ export function MeshNetworkPanel() {
       {state.phase === "error" ? button(gt`Retry`, () => native.configure(true, state.hosts)) : null}
       {state.enabled ? state.hosts.map((host) => (
         <View key={host} className="flex-row items-center justify-between gap-2">
-          <Text className="flex-1 text-sm text-foreground-muted">{host}</Text>
+          <Text className="flex-1 text-sm text-foreground-muted">{host.endsWith(".t3mesh.invalid") ? "Private TLS · " + host.slice(0, 12) : host}</Text>
           {button(gt`Remove`, () => native.configure(true, state.hosts.filter((value) => value !== host)))}
         </View>
       )) : null}
