@@ -8,7 +8,7 @@ on:
     branches: [meshdesk]
     paths: ["apps/**", "packages/**", "native/**", "scripts/**", "patches/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.ts", "turbo.json"]
   schedule:
-    - cron: "26,56 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
