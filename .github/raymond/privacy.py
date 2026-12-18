@@ -8,12 +8,13 @@ import zipfile
 forbidden = re.compile(rb"ingest\.t3\.codes|expo-observe|@sentry/react-native|api\.axiom\.co|app\.posthog\.com|us\.i\.posthog\.com", re.I)
 
 def check(name, data):
-    if forbidden.search(data):
-        raise SystemExit(f"Review an analytics dependency or endpoint in {name}")
+    match = forbidden.search(data)
+    if match:
+        raise SystemExit(f"Review {match.group().decode()} in {name}")
 
 if len(sys.argv) == 1:
     files = sp.check_output(["git", "ls-files", "-z", "--", "apps/mobile", "apps/server", "apps/desktop",
-                             "apps/web", "packages/shared", "packages/client-runtime"]).decode().split("\0")
+                             "apps/web", "packages/shared", "packages/contracts", "packages/client-runtime"]).decode().split("\0")
     for name in files:
         if (not name or ".test." in name or "/test/" in name or "/tests/" in name or
             not name.endswith((".ts", ".tsx", ".js", ".kt", ".swift", "/package.json"))):

@@ -80,8 +80,14 @@ func TestPrivateTailnetPairing(t *testing.T) {
 	}
 	address, err := url.Parse(origin)
 	if err != nil || !node.Pinned(address.Host) { t.Fatal("expected private TLS pairing") }
-	phone := newNode("phone")
-	mesh.StartFixture(ctx, phone, address.Host)
+	phoneDir := t.TempDir()
+	startPhone := func() {
+		phone, err := node.New(phoneDir, "phone", base64.StdEncoding.EncodeToString(make([]byte, 32)), func(string){})
+		if err != nil { t.Fatal(err) }
+		phone.ControlURL = control.HTTPTestServer.URL
+		mesh.StartFixture(ctx, phone, address.Host)
+	}
+	startPhone()
 	t.Cleanup(mesh.Stop)
 	var mobile struct { Phase string; Port int; Code string }
 	for mobile.Port == 0 {
@@ -116,6 +122,8 @@ func TestPrivateTailnetPairing(t *testing.T) {
 		case <-time.After(200*time.Millisecond):
 		}
 	}
+	if err := json.Unmarshal([]byte(mesh.Status()), &mobile); err != nil { t.Fatal(err) }
+	if mobile.Phase != "online" || mobile.Code == "" { t.Fatal("expected authenticated mobile identity") }
 	g.Lock()
 	var target peer
 	for _, p := range g.peers { target = p }
@@ -124,6 +132,27 @@ func TestPrivateTailnetPairing(t *testing.T) {
 	g.update(command{Action:"approve",ID:target.ID})
 	if code, body := get(origin+"/.well-known/t3/environment"); code != 200 || body != "paired-device" {
 		t.Fatalf("approved HTTP request returned %d: %s", code,body)
+	}
+	// Reopen the stored identity after a background suspension. The first
+	// request may arrive while the private node is still signing in.
+	client.CloseIdleConnections()
+	mesh.Stop()
+	startPhone()
+	if err := json.Unmarshal([]byte(mesh.Status()), &mobile); err != nil || mobile.Port == 0 { t.Fatal("proxy startup", err) }
+	p, _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mobile.Port))
+	client = &http.Client{Transport:&http.Transport{Proxy:http.ProxyURL(p)}}
+	t.Cleanup(client.CloseIdleConnections)
+	for {
+		code, body := get(origin+"/.well-known/t3/environment")
+		if code == 200 && body == "paired-device" { break }
+		if code != http.StatusBadGateway { t.Fatalf("resume failed: %d %s", code, body) }
+		select {
+		case <-ctx.Done(): t.Fatal("peer rediscovery timed out")
+		case <-time.After(200*time.Millisecond):
+		}
+	}
+	if err := json.Unmarshal([]byte(mesh.Status()), &mobile); err != nil || mobile.Code != target.Code {
+		t.Fatal("saved mobile identity changed on resume", err)
 	}
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(origin,"http")+"/socket", &websocket.DialOptions{HTTPClient:client})
 	if err != nil { t.Fatal(err) }
