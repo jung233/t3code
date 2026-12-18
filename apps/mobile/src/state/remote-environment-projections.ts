@@ -100,6 +100,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       if (
         previous !== null &&
         connection.phase === previousConnection?.phase &&
+        connection.tunnel === previousConnection?.tunnel &&
         connection.error === previousConnection?.error &&
         connection.i18nError === previousConnection?.i18nError &&
         connection.traceId === previousConnection?.traceId &&
@@ -113,6 +114,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       previousServerConfig = serverConfig;
       previous = {
         connectionState: connection.phase,
+        ...(connection.tunnel ? { tunnel: connection.tunnel } : {}),
         connectionError: connection.error,
         ...(connection.i18nError !== undefined
           ? { i18nConnectionError: connection.i18nError }

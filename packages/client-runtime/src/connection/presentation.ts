@@ -18,7 +18,31 @@ export type EnvironmentConnectionPhase =
   | "error"
   | "unsupported";
 
+export type TunnelProgress = "discovering" | "login" | "connecting" | "retrying" | "syncing";
+
+export function tunnelProgressText(progress: TunnelProgress, resolve: M = mSource): string {
+  switch (progress) {
+    case "discovering": return resolve(msg("Tunnel establishing…"));
+    case "login": return resolve(msg("Sign in to Tailscale to establish the tunnel."));
+    case "connecting": return resolve(msg("Tunnel established. T3 connecting…"));
+    case "retrying": return resolve(msg("Tunnel established. Retrying T3…"));
+    case "syncing": return resolve(msg("Tunnel established. Syncing T3…"));
+  }
+}
+
+function tunnelProgress(state: SupervisorConnectionState): { tunnel?: TunnelProgress } {
+  if (state.stage === "tunnel") return { tunnel: "discovering" };
+  if (state.stage === "tunnel-login") return { tunnel: "login" };
+  if (state.stage === "tunnel-synchronizing" && state.phase === "connecting") return { tunnel: "syncing" };
+  if (state.stage === "tunnel-synchronizing") return { tunnel: "retrying" };
+  if (state.stage === "tunnel-ready" || state.stage === "tunnel-opening") {
+    return { tunnel: state.phase === "backoff" ? "retrying" : "connecting" };
+  }
+  return {};
+}
+
 export interface EnvironmentConnectionPresentation {
+  readonly tunnel?: TunnelProgress;
   readonly phase: EnvironmentConnectionPhase;
   readonly error: string | null;
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
@@ -77,6 +101,7 @@ export function presentConnectionState(
     case "connecting":
       return {
         phase: state.attempt <= 1 && state.lastFailure === null ? "connecting" : "reconnecting",
+        ...tunnelProgress(state),
         ...failureError(state.lastFailure),
       };
     case "connected":
@@ -84,6 +109,7 @@ export function presentConnectionState(
     case "backoff":
       return {
         phase: "reconnecting",
+        ...tunnelProgress(state),
         ...failureError(state.lastFailure),
       };
     case "blocked":
@@ -109,6 +135,7 @@ export function connectionStatusText(
   connection: EnvironmentConnectionPresentation,
   resolve: M = mSource,
 ): string {
+  if (connection.tunnel) return tunnelProgressText(connection.tunnel, resolve);
   const error = connectionErrorText(connection, resolve);
   switch (connection.phase) {
     case "available":
@@ -139,6 +166,7 @@ export function connectionStatusTitle(
   connection: EnvironmentConnectionPresentation,
   resolve: M = mSource,
 ): string {
+  if (connection.tunnel) return tunnelProgressText(connection.tunnel, resolve);
   if (connection.awaitingApproval) {
     return resolve(msg("Waiting for approval"));
   }

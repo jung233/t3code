@@ -10,6 +10,7 @@ import android.net.LinkProperties
 import android.net.ConnectivityManager
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.Promise
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -21,6 +22,8 @@ import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import mesh.Mesh
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,8 +51,11 @@ private object MeshRoute {
   @Volatile private var started = false
   @Volatile private var failure: String? = null
   private val worker = Executors.newSingleThreadScheduledExecutor()
+  private val probes = ThreadPoolExecutor(
+    4, 4, 20, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>()
+  ).apply { allowCoreThreadTimeOut(true) }
   private var suspendTask: ScheduledFuture<*>? = null
-  private var active = true
+  @Volatile private var active = true
   private var lastRecovery = -60_000L
   private val connectivity get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
   private var watching = false
@@ -188,6 +194,20 @@ private object MeshRoute {
     return status()
   }
 
+  fun probe(host: String, promise: Promise) {
+    // Keep Tailscale I/O off Expo's module queue and the node lifecycle lock.
+    probes.execute {
+      val result = when {
+        !enabled -> if (host.endsWith(".t3mesh.invalid")) "denied" else "bypass"
+        host !in hosts -> "denied"
+        !active -> "paused"
+        !started -> "waiting"
+        else -> runCatching { Mesh.probe(host) }.getOrDefault("waiting")
+      }
+      promise.resolve(result)
+    }
+  }
+
   @Synchronized fun background() {
     active = false
     suspendTask?.cancel(false)
@@ -227,6 +247,7 @@ class MeshNetworkModule : Module() {
       BranchUpdater.install(requireNotNull(appContext.reactContext), version)
     }
     AsyncFunction("status") { MeshRoute.status() }
+    AsyncFunction("probe") { host: String, promise: Promise -> MeshRoute.probe(host, promise) }
     AsyncFunction("recover") { port: Int -> MeshRoute.recover(port) }
     AsyncFunction("configure") { on: Boolean, hosts: List<String> -> MeshRoute.configure(on, hosts) }
     AsyncFunction("logout") { MeshRoute.logout() }

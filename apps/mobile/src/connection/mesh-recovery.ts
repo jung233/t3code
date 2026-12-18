@@ -76,7 +76,7 @@ export function installMeshRecovery() {
         return;
       }
       if (!repaired && !healthy && (status.phase === "error" ||
-        (now - start > 25_000 && (status.phase === "starting" || ids.length > 0)))) {
+        (now - start > 20_000 && status.phase === "starting"))) {
         repaired = true;
         opening.clear();
         attempt = 0;
@@ -84,6 +84,7 @@ export function installMeshRecovery() {
         return again(250);
       }
       if (status.phase !== "online") return again(now - start < 4000 ? 250 : 1200);
+      if (ids.length === 0 && now - start >= 6000 && opening.size > 0) return;
       for (const id of ids) {
         if (token !== epoch) return;
         void runAtomCommand(registry, catalog.retryNow, id, { reportFailure: false }).catch(() => {});

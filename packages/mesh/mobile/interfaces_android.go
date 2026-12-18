@@ -57,6 +57,7 @@ func SetInterfaces(data, defaultRoute, gateway string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if c := current; c != nil && c.status.Phase == "online" {
+		c.probes = nil
 		if monitor, ok := c.server.Sys().NetMon.GetOK(); ok { monitor.InjectEvent() }
 	}
 	return nil

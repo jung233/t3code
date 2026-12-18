@@ -16,6 +16,10 @@ it("wakes transient failures and preserves healthy, blocked and disabled session
   expect(meshRecoveryAction({ ...state, phase: "connecting" }, true)).toBe("retry");
   expect(meshRecoveryAction({ ...state, phase: "connected" }, true)).toBe("healthy");
   expect(meshRecoveryAction({ ...state, phase: "connecting", stage: "synchronizing" }, true)).toBe("healthy");
+  for (const stage of ["tunnel", "tunnel-login", "tunnel-ready", "tunnel-opening"]) {
+    expect(meshRecoveryAction({ ...state, phase: "connecting", stage }, true)).toBe("wait");
+    expect(meshRecoveryAction({ ...state, stage }, false)).toBe("wait");
+  }
   expect(meshRecoveryAction({ ...state, desired: false }, true)).toBe("skip");
   expect(meshRecoveryAction({ ...state, network: "offline" }, true)).toBe("skip");
   expect(meshRecoveryAction({ ...state, lastFailure: { reason: "approval-pending" } }, true)).toBe("skip");

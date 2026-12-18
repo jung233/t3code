@@ -192,6 +192,11 @@ jobs:
           (cd apps/web && vp test run src/versionSkew.test.ts src/components/sidebar/updateEverything.logic.test.ts)
           (cd apps/server && vp test run src/serviceLauncher.test.ts -t 'orders exact semantic versions')
           (cd apps/desktop && vp test run src/updates/DesktopRemoteUpdates.test.ts)
+      - name: Check tunnel readiness, retry stages and sleeping display alerts
+        run: |
+          (cd packages/client-runtime && vp test run src/connection/tunnel.test.ts src/connection/presentation.test.ts)
+          (cd apps/desktop && vp test run src/window/WindowsDisplayPower.test.ts)
+          (cd apps/web && vp test run src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts)
       - name: Build desktop and web
         env:
           APP_VERSION: ${{ env.DESKTOP_VERSION }}

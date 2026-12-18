@@ -1,4 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
+import type { TunnelProgress, TunnelStatus } from "@t3tools/client-runtime/connection";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Pressable, Switch, View } from "react-native";
 import { useGT } from "gt-react-native";
@@ -17,12 +18,17 @@ type MeshState = {
 const native = requireOptionalNativeModule<{
   status(): Promise<string>;
   configure(enabled: boolean, hosts: string[]): Promise<string>;
+  probe(host: string): Promise<TunnelStatus>;
   logout(): Promise<void>;
 }>("MeshNetwork");
 
 const snapshot = async (): Promise<MeshState> => JSON.parse(await native!.status());
 
-export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
+export async function approveMeshRoute(
+  pairingUrl: string,
+  progress: (stage: TunnelProgress) => void,
+  active: () => boolean,
+): Promise<boolean> {
   if (!native) return true;
   const { host } = parsePairingUrl(pairingUrl);
   let address: URL;
@@ -35,7 +41,7 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
   if ((pinned && address.port) || address.port === "0" || address.username || address.password) {
     throw new Error("Use the exact Tailscale address from the computer’s pairing link.");
   }
-  if (state.phase !== "online") throw new Error("Finish signing in to Tailscale, then connect again.");
+  if (state.phase === "login") throw new Error("Finish signing in to Tailscale, then connect again.");
   if (!state.hosts.includes(address.host)) {
     const approved = await new Promise<boolean>((resolve) =>
       Alert.alert("Embedded Tailscale", pinned ? "Private TLS · " + address.hostname.slice(0, 12) : address.host, [
@@ -43,10 +49,26 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
         { text: "Allow host", onPress: () => resolve(true) },
       ], { cancelable: true, onDismiss: () => resolve(false) }),
     );
-    if (!approved) return false;
+    if (!approved || !active()) return false;
     const updated: MeshState = JSON.parse(await native.configure(true, [...state.hosts, address.host]));
-    if (updated.phase !== "online") throw new Error(updated.error ?? "Wait for Tailscale, then retry.");
+    if (updated.phase === "error") throw new Error(updated.error ?? "Wait for Tailscale, then retry.");
   }
+  if (!active()) return false;
+  progress("discovering");
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const reachability = await native.probe(address.host);
+    if (!active()) return false;
+    if (reachability === "ready") break;
+    if (reachability === "login") throw new Error("Finish signing in to Tailscale, then connect again.");
+    if (reachability === "denied" || reachability === "bypass") {
+      throw new Error("Enable Embedded Tailscale and approve this computer.");
+    }
+    if (Date.now() >= deadline) throw new Error("Waiting for the computer to answer Tailscale Ping. Check its connection and retry.");
+    await new Promise<void>((resolve) => setTimeout(resolve, 350));
+    if (!active()) return false;
+  }
+  progress("connecting");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   const response = await fetch(new URL("/.well-known/t3/environment", address).href, {

@@ -43,12 +43,15 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Protect existing routes.** Preserve another app’s saved Serve route even while its local server is asleep.
 - ~~Probe mobile connections on return to the foreground.~~ [Upstream handles app wakeups](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/mobile/src/connection/app-state-wakeups.ts).
 - **Recover private connections.** Restore the saved node and session after a cold start or suspension, refresh changed network routes and retry stalled connections.
+- **Connect the tunnel first.** Android waits for a Tailscale Ping reply over a direct or relayed path before opening T3. Pairing and reconnect screens show the tunnel and T3 stages separately.
+- **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
 ### Privacy and updates
 
 - **Local diagnostics.** Product analytics, device identification, relay trace uploads, mobile crash reporting and automatic agent feedback are disabled. The app also skips the GitHub star prompt and message counter.
 - **Windows upgrades.** Keep the Nightly installation, projects, settings, conversations and WSL integration. The built-in updater reads this fork’s releases.
 - **Mixed installations.** Official and Raymond hosts compare the full upstream version, including the Nightly date and build number. Two Raymond hosts also compare the branch revision.
+- **Sleeping displays on Windows.** Keep thread alerts and sounds pending until the display wakes, or allow immediate delivery in **Settings → General → Notifications**.
 - **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
 - **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. The daily release check selects the newest published Nightly or stable version and skips intermediate releases. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
 

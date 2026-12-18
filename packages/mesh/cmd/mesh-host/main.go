@@ -173,6 +173,7 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		lc := g.system
+		var systemReady chan bool
 		if lc == nil {
 			var err error
 			lc, err = g.server.LocalClient()
@@ -186,13 +187,19 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 				http.Error(w, "Private network required", http.StatusForbidden)
 				return
 			}
-			status, err := lc.StatusWithoutPeers(ctx)
-			if err != nil || status.Self == nil || string(status.Self.ID) != g.systemID || status.BackendState != "Running" {
-				http.Error(w, "Check system Tailscale", http.StatusServiceUnavailable)
-				return
-			}
+			// Verify the local account and the caller concurrently for every system-mode request.
+			systemReady = make(chan bool, 1)
+			go func() {
+				status, err := lc.StatusWithoutPeers(ctx)
+				systemReady <- err == nil && status != nil && status.Self != nil &&
+					string(status.Self.ID) == g.systemID && status.BackendState == "Running"
+			}()
 		}
 		who, err := lc.WhoIs(ctx, r.RemoteAddr)
+		if systemReady != nil && !(<-systemReady) {
+			http.Error(w, "Check system Tailscale", http.StatusServiceUnavailable)
+			return
+		}
 		cancel()
 		if err != nil || who == nil || who.Node == nil || who.Node.StableID == "" {
 			http.Error(w, "Unknown device", 403)

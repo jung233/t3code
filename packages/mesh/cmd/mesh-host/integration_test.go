@@ -111,6 +111,17 @@ func verifyPrivatePairing(t *testing.T, reuse bool) {
 	}
 	startPhone()
 	t.Cleanup(mesh.Stop)
+	awaitTunnel := func() {
+		if mesh.Probe("unapproved.lab.ts.net") != "denied" { t.Fatal("unapproved peer probe") }
+		for mesh.Probe(address.Host) != "ready" {
+			select {
+			case <-ctx.Done(): t.Fatal("Tailscale peer ping failed")
+			case <-time.After(200*time.Millisecond):
+			}
+		}
+		t.Log("Approved peer answered Tailscale ping before T3 connection")
+	}
+	awaitTunnel()
 	var mobile struct { Phase string; Port int; Code string }
 	for mobile.Port == 0 {
 		if err := json.Unmarshal([]byte(mesh.Status()),&mobile); err != nil { t.Fatal(err) }
@@ -160,6 +171,7 @@ func verifyPrivatePairing(t *testing.T, reuse bool) {
 	client.CloseIdleConnections()
 	mesh.Stop()
 	startPhone()
+	awaitTunnel()
 	if err := json.Unmarshal([]byte(mesh.Status()), &mobile); err != nil || mobile.Port == 0 { t.Fatal("proxy startup", err) }
 	p, _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mobile.Port))
 	client = &http.Client{Transport:&http.Transport{Proxy:http.ProxyURL(p)}}

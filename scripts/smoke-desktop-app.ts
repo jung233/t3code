@@ -165,6 +165,24 @@ try {
       ]);
     }
     if (process.env.T3CODE_VERIFY_EMBEDDED === "1" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
+      step = "checking Windows display power and notification controls";
+      await page.evaluate(() => { window.location.hash = "/settings/general"; });
+      const wake = page.getByRole("switch", { name: "Allow notifications to wake the display", exact: true });
+      await wake.waitFor({ timeout: STEP_TIMEOUT_MS });
+      if (await wake.isChecked()) throw new Error("Expected sleeping displays to stay asleep by default");
+      await wake.click({ timeout: STEP_TIMEOUT_MS });
+      await page.locator('[aria-label="Allow notifications to wake the display"][aria-checked="true"]').waitFor({ timeout: STEP_TIMEOUT_MS });
+      const displayPower = await page.evaluate(() => {
+        const bridge = (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge;
+        if (!bridge.onDisplayPowerChange) throw new Error("Missing display power listener");
+        let power = "waiting for a Windows power event";
+        const stop = bridge.onDisplayPowerChange((awake) => { power = awake ? "awake" : "sleeping"; });
+        stop();
+        return power;
+      });
+      console.log("Windows session display state:", displayPower);
+      await wake.click({ timeout: STEP_TIMEOUT_MS });
+      console.log("Packaged Windows notification wake control and power bridge verified.");
       step = "opening the embedded network controls in Sharing & access";
       await page.evaluate(() => { window.location.hash = "/settings/access"; });
       const toggle = page.getByRole("switch", { name: "Embedded Tailscale", exact: true });

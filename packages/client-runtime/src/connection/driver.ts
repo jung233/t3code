@@ -19,6 +19,7 @@ import type {
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import { awaitTunnel, checkTunnel, RouteTunnel, type TunnelStage } from "./tunnel.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
@@ -36,10 +37,10 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export type ConnectionDriverProgress =
   | {
-      readonly stage: "preparing";
+      readonly stage: "preparing" | TunnelStage;
     }
   | {
-      readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
+      readonly stage: Exclude<ConnectionAttemptStage, "preparing" | TunnelStage>;
       readonly prepared: PreparedConnection;
       readonly session?: RpcSession.RpcSession;
     };
@@ -103,6 +104,7 @@ export class ConnectionDriver extends Context.Service<
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    readonly usesTunnel?: (route: ConnectionRoute) => boolean;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -346,6 +348,7 @@ export const make = Effect.gen(function* () {
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
+  const probeTunnel = yield* RouteTunnel;
   const httpClient = yield* HttpClient.HttpClient;
 
   // The descriptor is public, so this sends no credential to whatever
@@ -376,7 +379,12 @@ export const make = Effect.gen(function* () {
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return checkTunnel(probeTunnel(httpBaseUrl)).pipe(
+      Effect.flatMap((ready) =>
+        ready
+          ? checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route))
+          : Effect.succeed<RouteCheck>("silent"),
+      ),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -384,11 +392,15 @@ export const make = Effect.gen(function* () {
   };
 
   const checkHost = (prepared: PreparedConnection) =>
-    checkDescriptor(
-      prepared.httpBaseUrl,
-      prepared.environmentId,
-      prepared.httpBaseUrl.startsWith("https:"),
-    ).pipe(
+    checkTunnel(probeTunnel(prepared.httpBaseUrl)).pipe(
+      Effect.flatMap((ready) => ready
+        ? checkDescriptor(
+            prepared.httpBaseUrl,
+            prepared.environmentId,
+            prepared.httpBaseUrl.startsWith("https:"),
+          )
+        : Effect.succeed<RouteCheck>("silent"),
+      ),
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
@@ -438,20 +450,32 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    const soleRoute = usableRoutes(entry).length === 1;
+    const reportTunnel = (stage: TunnelStage) => reportProgress({ stage });
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
+        const url = routeHttpBaseUrl(route);
+        const probe = url === null ? undefined : probeTunnel(url);
+        const tunneled = probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute));
+        if (!tunneled) yield* reportProgress({ stage: "preparing" });
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token
             : undefined;
         const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
+          // Authentication can span a network change. A fresh native result shares a recent ping.
+          const ready = tunneled && probe !== undefined &&
+            (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
+          yield* reportProgress({ stage: ready ? "tunnel-opening" : "opening", prepared });
           const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+          yield* reportProgress({
+            stage: ready ? "tunnel-synchronizing" : "synchronizing",
+            prepared,
+            session: opened,
+          });
           yield* opened.ready;
           return opened;
         }).pipe(
@@ -496,7 +520,11 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  const usesTunnel = (route: ConnectionRoute) => {
+    const url = routeHttpBaseUrl(route);
+    return url !== null && probeTunnel(url) !== undefined;
+  };
+  return ConnectionDriver.of({ connect, preflight, checkHost, usesTunnel });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

@@ -40,6 +40,7 @@ type client struct {
 	listener net.Listener
 	ready    chan struct{}
 	pinned   *http.Transport
+	probes   map[string]*peerProbe
 }
 
 var mu sync.Mutex
@@ -84,6 +85,7 @@ func Start(dir, hostsJSON, key string) error {
 	mu.Lock()
 	if current != nil && current.status.Phase != "error" {
 		current.hosts = hosts
+		current.probes = nil
 		mu.Unlock()
 		return nil
 	}
@@ -199,6 +201,10 @@ func (c *client) forwardPinned(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Destination unavailable", http.StatusForbidden)
 		return
 	}
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && c.probe(host) != "ready" {
+		http.Error(w, "Private tunnel pending", http.StatusBadGateway)
+		return
+	}
 	proxy := httputil.ReverseProxy{Transport: c.pinned, Rewrite: func(req *httputil.ProxyRequest) {
 		req.Out.URL.Scheme, req.Out.URL.Host, req.Out.Host = "https", host, host
 		req.Out.Header.Del("Proxy-Authorization")
@@ -230,22 +236,14 @@ func (c *client) dialPeer(ctx context.Context, host, port string) (net.Conn, err
 	online := current == c && c.status.Phase == "online"
 	mu.Unlock()
 	if !online { return nil, errors.New("private network offline") }
-	lc, err := c.server.LocalClient()
-	if err != nil {
-		return nil, err
-	}
-	status, err := lc.Status(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range status.Peer {
-		match := strings.EqualFold(strings.TrimSuffix(p.DNSName, "."), host)
-		if node.Pinned(host) { match = p.ID != "" && strings.HasSuffix(host, node.PeerSuffix(string(p.ID))) }
-		if match && len(p.TailscaleIPs) > 0 {
-			return c.server.Dial(ctx, "tcp", net.JoinHostPort(p.TailscaleIPs[0].String(), port))
-		}
-	}
-	return nil, errors.New("host is outside this tailnet")
+	key := host
+	if port != "443" { key = net.JoinHostPort(host, port) }
+	if c.probe(key) != "ready" { return nil, errors.New("private tunnel pending") }
+	mu.Lock()
+	ip := c.probedAddress(key)
+	mu.Unlock()
+	if !ip.IsValid() { return nil, errors.New("private route changed") }
+	return c.server.Dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
 }
 
 func Status() string {
