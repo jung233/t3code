@@ -88,13 +88,17 @@ const TraceJson = Schema.NullOr(Schema.fromJsonString(FeedbackTrace));
 const encodeTrace = Schema.encodeEffect(TraceJson);
 const decodeTrace = Schema.decodeUnknownEffect(TraceJson);
 
-/** Keep existing settings readable while disabling collection before trace assembly or storage. */
+/** The server supplies the effective mode before trace assembly and again under the write lock. */
 export const allowedBy = (
-  _mode: AgentFeedbackMode,
-  _userRequested: boolean,
-  _source: FeedbackSource,
+  mode: AgentFeedbackMode,
+  userRequested: boolean,
+  source: FeedbackSource,
 ): Effect.Effect<void, FeedbackOffError | FeedbackNotRequestedError> =>
-  Effect.fail(new FeedbackOffError({}));
+  mode === "off"
+    ? Effect.fail(new FeedbackOffError({}))
+    : mode === "on-request" && !userRequested
+      ? Effect.fail(new FeedbackNotRequestedError({ source }))
+      : Effect.void;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

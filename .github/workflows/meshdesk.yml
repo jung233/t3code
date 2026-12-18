@@ -165,7 +165,9 @@ jobs:
         run: node scripts/update-release-package-versions.ts "$DESKTOP_VERSION"
       - name: Check session and WebSocket grant isolation
         working-directory: apps/server
-        run: vp test run src/auth/SessionStore.test.ts src/telemetry/AnalyticsService.test.ts
+        run: |
+          vp test run src/auth/SessionStore.test.ts src/telemetry/AnalyticsService.test.ts
+          vp test run src/serverSettings.test.ts -t 'disables feedback collection'
       - name: Check system Tailscale route ownership
         working-directory: packages/tailscale
         run: vp test run src/tailscale.test.ts

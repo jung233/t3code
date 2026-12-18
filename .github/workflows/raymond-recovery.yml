@@ -8,6 +8,9 @@ on:
       release_run:
         description: Release workflow run containing the matching WSL runtime
         required: true
+      fixture_run:
+        description: Reuse emulator artifacts from a prior recovery run for this source
+        required: false
 permissions:
   contents: read
   actions: read
@@ -21,7 +24,7 @@ env:
   MOBILE_VERSION: v0.0.0-20261210021432-8278c22f72ca
 jobs:
   fixture:
-    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && inputs.fixture_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -95,6 +98,10 @@ jobs:
           if-no-files-found: error
   reconnect:
     needs: fixture
+    if: >-
+      always() && !cancelled() && github.repository == 'jung233/t3code' &&
+      github.ref == 'refs/heads/meshdesk' &&
+      (needs.fixture.result == 'success' || inputs.fixture_run != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -106,10 +113,14 @@ jobs:
         with:
           name: emulator-only
           path: client
+          run-id: ${{ inputs.fixture_run || github.run_id }}
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: private-pairing-host
           path: phone-pair
+          run-id: ${{ inputs.fixture_run || github.run_id }}
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: wsl-runtime
