@@ -1,0 +1,69 @@
+name: Meshdesk installers
+on:
+  push:
+    branches: [meshdesk]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: meshdesk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    name: Build embedded network libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: packages/mesh
+    env:
+      MOBILE_VERSION: v0.0.0-20261210021432-8278c22f72ca
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: packages/mesh
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/mesh/go.mod
+          cache-dependency-path: packages/mesh/go.mod
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Resolve pinned libraries
+        run: |
+          go version
+          go mod tidy
+          go get golang.org/x/mobile/bind@$MOBILE_VERSION
+          go mod verify
+      - name: Compile embedded Windows host
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-windows
+          path: packages/mesh/mesh-host.exe
+          if-no-files-found: error
+      - name: Compile Android native binding
+        run: |
+          export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
+          go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
+          gomobile bind -target=android/arm64 -androidapi 26 -ldflags="-s -w" -o mesh.aar ./mobile
+          unzip -l mesh.aar | grep libgojni.so
+          unzip -p mesh.aar classes.jar > /tmp/mesh.jar
+          javap -classpath /tmp/mesh.jar mesh.Mesh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-android
+          path: packages/mesh/mesh.aar
+          if-no-files-found: error
+      - name: Save resolved dependency checksums
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mesh-module
+          path: |
+            packages/mesh/go.mod
+            packages/mesh/go.sum
