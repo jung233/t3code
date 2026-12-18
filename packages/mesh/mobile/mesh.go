@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,11 +38,29 @@ type client struct {
 	status   state
 	hosts    map[string]bool
 	listener net.Listener
+	ready    chan struct{}
+	pinned   *http.Transport
 }
 
 var mu sync.Mutex
 var lifecycle sync.Mutex
 var current *client
+
+func destination(host, port string) (string, bool) {
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 || strconv.FormatUint(n, 10) != port || !node.Host(host) {
+		return "", false
+	}
+	if port == "443" { return host, true }
+	return net.JoinHostPort(host, port), true
+}
+
+func approvedAddress(value string) bool {
+	if node.Pinned(value) || node.Host(value) { return true }
+	host, port, err := net.SplitHostPort(value)
+	key, ok := destination(host, port)
+	return err == nil && ok && key == value
+}
 
 // Start updates the destination allowlist without creating additional nodes.
 func Start(dir, hostsJSON, key string) error {
@@ -51,7 +70,7 @@ func Start(dir, hostsJSON, key string) error {
 	}
 	hosts := make(map[string]bool)
 	for _, host := range names {
-		if !node.Host(host) && !node.Pinned(host) {
+		if !approvedAddress(host) {
 			return errors.New("invalid tailnet hostname")
 		}
 		hosts[host] = true
@@ -76,7 +95,7 @@ func Start(dir, hostsJSON, key string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if current == c && c.status.Phase != "online" {
-			c.status = state{Phase: "login", LoginURL: link}
+			c.status = state{Phase: "login", LoginURL: link, Port: c.status.Port}
 		}
 	})
 	if err != nil {
@@ -84,25 +103,40 @@ func Start(dir, hostsJSON, key string) error {
 		return err
 	}
 	c.server = s
+	if err := c.openProxy(); err != nil {
+		cancel()
+		return err
+	}
+	return nil
+}
+
+func (c *client) openProxy() error {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil { return err }
+	c.listener = ln
+	c.status.Port = ln.Addr().(*net.TCPAddr).Port
+	c.ready = make(chan struct{})
+	c.pinned = &http.Transport{
+		MaxIdleConns: 8, MaxIdleConnsPerHost: 2, IdleConnTimeout: 45*time.Second,
+		DialTLSContext: c.dialPinned,
+	}
+	srv := &http.Server{Handler: c, ReadHeaderTimeout: 5*time.Second, MaxHeaderBytes: 8192,
+		IdleTimeout: 45*time.Second, BaseContext: func(net.Listener) context.Context { return c.ctx }}
 	mu.Lock()
 	current = c
 	mu.Unlock()
+	context.AfterFunc(c.ctx, func() { srv.Close(); c.pinned.CloseIdleConnections() })
+	go srv.Serve(ln)
 	go c.run()
 	return nil
 }
 
 func (c *client) run() {
+	defer close(c.ready)
 	st, err := node.Connect(c.ctx, c.server)
-	var ln net.Listener
-	if err == nil {
-		ln, err = net.Listen("tcp4", "127.0.0.1:0")
-	}
 	mu.Lock()
 	if current != c {
 		mu.Unlock()
-		if ln != nil {
-			ln.Close()
-		}
 		return
 	}
 	if err != nil {
@@ -110,14 +144,11 @@ func (c *client) run() {
 		mu.Unlock()
 		return
 	}
-	c.listener = ln
-	c.status = state{Phase: "online", Port: ln.Addr().(*net.TCPAddr).Port}
+	c.status = state{Phase: "online", Port: c.listener.Addr().(*net.TCPAddr).Port}
 	if st.Self != nil {
 		c.status.Code = fmt.Sprintf("%X", sha256.Sum256([]byte(st.Self.ID)))[:8]
 	}
 	mu.Unlock()
-	srv := &http.Server{Handler: c, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
-	_ = srv.Serve(ln)
 }
 
 func (c *client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -126,16 +157,17 @@ func (c *client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	host, port, err := net.SplitHostPort(r.Host)
+	key, valid := destination(host, port)
 	mu.Lock()
-	allowed := current == c && c.hosts[host]
+	allowed := current == c && c.hosts[key]
 	mu.Unlock()
-	if err != nil || r.Method != http.MethodConnect || port != "443" || !allowed {
+	if err != nil || r.Method != http.MethodConnect || !valid || !allowed {
 		http.Error(w, "Destination unavailable", http.StatusForbidden)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	conn, err := c.dialPeer(ctx, host)
+	conn, err := c.dialPeer(ctx, host, port)
 	if err != nil {
 		http.Error(w, "Peer offline", http.StatusBadGateway)
 		return
@@ -167,26 +199,37 @@ func (c *client) forwardPinned(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Destination unavailable", http.StatusForbidden)
 		return
 	}
-	transport := &http.Transport{
-		DisableKeepAlives: true,
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			defer cancel()
-			raw, err := c.dialPeer(ctx, host)
-			if err != nil { return nil, err }
-			conn := tls.Client(raw, node.PinnedTLS(host))
-			if err := conn.HandshakeContext(ctx); err != nil { raw.Close(); return nil, err }
-			return conn, nil
-		},
-	}
-	proxy := httputil.ReverseProxy{Transport: transport, Rewrite: func(req *httputil.ProxyRequest) {
+	proxy := httputil.ReverseProxy{Transport: c.pinned, Rewrite: func(req *httputil.ProxyRequest) {
 		req.Out.URL.Scheme, req.Out.URL.Host, req.Out.Host = "https", host, host
 		req.Out.Header.Del("Proxy-Authorization")
 	}}
 	proxy.ServeHTTP(w, r)
 }
 
-func (c *client) dialPeer(ctx context.Context, host string) (net.Conn, error) {
+func (c *client) dialPinned(ctx context.Context, _, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || !node.Pinned(host) || port != "443" {
+		return nil, errors.New("invalid private destination")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	raw, err := c.dialPeer(ctx, host, port)
+	if err != nil { return nil, err }
+	conn := tls.Client(raw, node.PinnedTLS(host))
+	if err := conn.HandshakeContext(ctx); err != nil { raw.Close(); return nil, err }
+	return conn, nil
+}
+
+func (c *client) dialPeer(ctx context.Context, host, port string) (net.Conn, error) {
+	select {
+	case <-ctx.Done(): return nil, ctx.Err()
+	case <-c.ctx.Done(): return nil, c.ctx.Err()
+	case <-c.ready:
+	}
+	mu.Lock()
+	online := current == c && c.status.Phase == "online"
+	mu.Unlock()
+	if !online { return nil, errors.New("private network offline") }
 	lc, err := c.server.LocalClient()
 	if err != nil {
 		return nil, err
@@ -199,7 +242,7 @@ func (c *client) dialPeer(ctx context.Context, host string) (net.Conn, error) {
 		match := strings.EqualFold(strings.TrimSuffix(p.DNSName, "."), host)
 		if node.Pinned(host) { match = p.ID != "" && strings.HasSuffix(host, node.PeerSuffix(string(p.ID))) }
 		if match && len(p.TailscaleIPs) > 0 {
-			return c.server.Dial(ctx, "tcp", net.JoinHostPort(p.TailscaleIPs[0].String(), "443"))
+			return c.server.Dial(ctx, "tcp", net.JoinHostPort(p.TailscaleIPs[0].String(), port))
 		}
 	}
 	return nil, errors.New("host is outside this tailnet")

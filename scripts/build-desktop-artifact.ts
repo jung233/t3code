@@ -2859,7 +2859,7 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
 });
 
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
-  return /-nightly\.\d{8}\.\d+(?:-233)?$/.test(version) ? "nightly" : "latest";
+  return /-nightly\.\d{8}\.\d+(?:-233|-raymond-branch)?$/.test(version) ? "nightly" : "latest";
 }
 
 export function isDesktopPreviewVersion(version: string): boolean {
@@ -2924,7 +2924,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
-    ...(platform === "win" && version.endsWith("-233")
+    ...(platform === "win" && /-(?:233|raymond-branch)$/.test(version)
       ? {}
       : { afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs") }),
     appId: DESKTOP_APP_ID,
@@ -2967,7 +2967,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
-      ...(platform === "win" && version.endsWith("-233")
+      ...(platform === "win" && /-(?:233|raymond-branch)$/.test(version)
         ? [{ from: "apps/desktop/prod-resources/mesh-host.exe", to: "mesh-host.exe" }]
         : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
@@ -2976,7 +2976,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const updateChannel = resolveDesktopUpdateChannel(version);
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
-  if (!isDesktopPreviewVersion(version) && !version.endsWith("-233")) {
+  if (version.endsWith("-raymond-branch")) {
+    buildConfig.publish = [{
+      provider: "generic",
+      url: "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/",
+      channel: updateChannel,
+    }];
+  } else if (!isDesktopPreviewVersion(version) && !version.endsWith("-233")) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -3584,7 +3590,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  if (input.appVersion.endsWith("-233") && !(yield* isFile(path.join(resourcesDir, "mesh-host.exe")))) {
+  if (/-(?:233|raymond-branch)$/.test(input.appVersion) && !(yield* isFile(path.join(resourcesDir, "mesh-host.exe")))) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "unpacked-native-missing",
       packagedAppDir,

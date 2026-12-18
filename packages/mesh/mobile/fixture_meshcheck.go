@@ -12,8 +12,5 @@ import (
 func StartFixture(parent context.Context, s *tsnet.Server, host string) {
 	ctx, cancel := context.WithCancel(parent)
 	c := &client{ctx:ctx, cancel:cancel, server:s, hosts:map[string]bool{host:true}, status:state{Phase:"starting"}}
-	mu.Lock()
-	current = c
-	mu.Unlock()
-	go c.run()
+	if err := c.openProxy(); err != nil { panic(err) }
 }

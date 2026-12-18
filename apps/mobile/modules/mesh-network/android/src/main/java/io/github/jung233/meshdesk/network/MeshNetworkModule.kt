@@ -49,13 +49,20 @@ private object MeshRoute {
   @Volatile private var failure: String? = null
   private val worker = Executors.newSingleThreadScheduledExecutor()
   private var suspendTask: ScheduledFuture<*>? = null
+  private var active = true
+  private var lastRecovery = -60_000L
   private val connectivity get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
   private var watching = false
   private val changes = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) = refresh()
     override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = refresh()
     override fun onLost(network: Network) = refresh()
     private fun refresh() {
-      worker.execute { if (enabled && started) runCatching { interfaces() } }
+      worker.execute {
+        synchronized(this@MeshRoute) {
+          if (enabled && started) runCatching { interfaces() }
+        }
+      }
     }
   }
 
@@ -95,16 +102,18 @@ private object MeshRoute {
       override fun select(uri: URI): List<Proxy> {
         val host = uri.host?.lowercase()
         val privateRoute = host?.endsWith(".t3mesh.invalid") == true
-        if (privateRoute || (enabled && host != null && host in hosts)) {
-          val tls = (uri.scheme == "https" || uri.scheme == "wss") && (uri.port == -1 || uri.port == 443)
+        val allowed = hosts
+        if (privateRoute || (enabled && host != null && allowed.any { it.substringBefore(':') == host })) {
+          val target = if (uri.port == -1 || uri.port == 443) host else "$host:${uri.port}"
+          val tls = !privateRoute && (uri.scheme == "https" || uri.scheme == "wss") && target in allowed
           val local = privateRoute && (uri.scheme == "http" || uri.scheme == "ws") && (uri.port == -1 || uri.port == 80)
-          val port = if (enabled && host in hosts && (tls || local) && started) JSONObject(Mesh.status()).optInt("port") else 0
+          val port = if (enabled && (tls || (local && host in allowed)) && started) JSONObject(Mesh.status()).optInt("port") else 0
           return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", if (port in 1..65535) port else 1)))
         }
         return previous?.select(uri) ?: listOf(Proxy.NO_PROXY)
       }
       override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) {
-        if (uri.host?.lowercase() !in hosts) previous?.connectFailed(uri, sa, ioe)
+        if (hosts.none { it.substringBefore(':') == uri.host?.lowercase() }) previous?.connectFailed(uri, sa, ioe)
       }
     })
     if (enabled) foreground()
@@ -136,9 +145,14 @@ private object MeshRoute {
 
   @Synchronized fun configure(on: Boolean, requested: List<String>): String {
     val next = requested.map { it.lowercase() }.toSet()
-    require(next.size <= 128 && next.all { it.length <= 253 &&
-      (Regex("([a-z0-9-]+[.]){2,}ts[.]net").matches(it) ||
-       Regex("[a-z2-7]{52}[.]n[0-9a-f]{24}[.]t3mesh[.]invalid").matches(it)) })
+    require(next.size <= 128 && next.all { value ->
+      val name = value.substringBefore(':')
+      val port = value.substringAfter(':', "443").toIntOrNull() ?: 0
+      (name.length <= 253 && port in 1..65535 &&
+        value == (if (port == 443) name else "$name:$port") &&
+        Regex("([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.]){2,}ts[.]net").matches(name)) ||
+        Regex("[a-z2-7]{52}[.]n[0-9a-f]{24}[.]t3mesh[.]invalid").matches(value)
+    })
     if (!on || !next.containsAll(hosts)) stop()
     hosts = next
     enabled = on
@@ -149,15 +163,37 @@ private object MeshRoute {
   }
 
   @Synchronized fun foreground() {
+    active = true
     suspendTask?.cancel(false)
-    if (enabled) worker.execute { start() }
+    if (enabled) worker.execute {
+      synchronized(this) {
+        if (active && enabled) {
+          if (!started || JSONObject(Mesh.status()).optString("phase") == "error") start()
+          else runCatching { interfaces() }
+        }
+      }
+    }
+  }
+
+  @Synchronized fun recover(expectedPort: Int): String {
+    val now = android.os.SystemClock.elapsedRealtime()
+    val before = JSONObject(status())
+    if (active && enabled && connectivity.activeNetwork != null &&
+        before.optInt("port") == expectedPort && before.optString("phase") != "login" &&
+        now - lastRecovery >= 45_000L) {
+      lastRecovery = now
+      stop()
+      start()
+    }
+    return status()
   }
 
   @Synchronized fun background() {
+    active = false
     suspendTask?.cancel(false)
     if (enabled) suspendTask = worker.schedule({
       synchronized(this) {
-        if (started && JSONObject(Mesh.status()).optString("phase") == "online") stop()
+        if (!active && started && JSONObject(Mesh.status()).optString("phase") != "login") stop()
       }
     }, 90, TimeUnit.SECONDS)
   }
@@ -184,7 +220,14 @@ private object MeshRoute {
 class MeshNetworkModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MeshNetwork")
+    AsyncFunction("checkBranchUpdate") {
+      BranchUpdater.checkVersion(requireNotNull(appContext.reactContext))
+    }
+    AsyncFunction("installBranchUpdate") { version: String ->
+      BranchUpdater.install(requireNotNull(appContext.reactContext), version)
+    }
     AsyncFunction("status") { MeshRoute.status() }
+    AsyncFunction("recover") { port: Int -> MeshRoute.recover(port) }
     AsyncFunction("configure") { on: Boolean, hosts: List<String> -> MeshRoute.configure(on, hosts) }
     AsyncFunction("logout") { MeshRoute.logout() }
     OnActivityEntersForeground { MeshRoute.foreground() }

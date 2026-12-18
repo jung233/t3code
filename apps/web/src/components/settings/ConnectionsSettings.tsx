@@ -910,6 +910,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
+  const systemPairing = tailscaleEnabled && !mesh?.enabled && tailscaleHttpsEndpoint?.status === "available"
+    ? tailscaleHttpsEndpoint : null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -917,7 +920,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     meshBridge && mesh?.enabled && mesh.phase === "online" && mesh.url
       ? {
           id: "meshdesk-embedded:" + mesh.url,
-          provider: { id: "meshdesk", label: "Tailscale · 233", kind: "private-network", isAddon: false },
+          provider: { id: "meshdesk", label: "Tailscale · raymond-branch", kind: "private-network", isAddon: false },
           label: gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
           wsBaseUrl: mesh.url.replace(/^http/u, "ws"),
@@ -941,9 +944,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   );
   const defaultDesktopAdvertisedEndpoint =
     meshEndpoint ??
+    systemPairing ??
     defaultDesktopNetworkAdvertisedEndpoint ??
     selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
+      tailscaleHttpsEndpoint && !mesh?.enabled ? [tailscaleHttpsEndpoint] : [],
       defaultAdvertisedEndpointKey,
     );
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
@@ -1227,28 +1231,29 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
-  const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
   const renderTailscaleRow = () => (
     <SettingsRow
-      title={searchableSetting("tailscale-https").title}
+      title={gt`Reuse system Tailscale`}
       description={
-        tailscaleHttpsEndpoint?.status === "available"
+        mesh?.enabled
+          ? gt`Turn off Embedded Tailscale to use this computer’s existing Tailscale service.`
+          : tailscaleHttpsEndpoint?.status === "available"
           ? tailscaleHttpsEndpoint.httpBaseUrl
           : tailscaleEnabled
             ? gt`Not connected`
             : tailscaleHttpsEndpoint
-              ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
+              ? gt`Use this computer’s Tailscale account and HTTPS Serve. Scan the pairing code with Embedded Tailscale on Android.`
               : missingTailscaleEndpointDescription(desktopServerExposureState, m)
       }
       control={
         <Switch
           checked={tailscaleEnabled}
-          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && (mesh?.enabled || !tailscaleHttpsEndpoint))}
+          disabled={isUpdatingTailscaleServe || meshBusy || (!tailscaleEnabled && (mesh?.enabled || !tailscaleHttpsEndpoint))}
           onCheckedChange={(checked) => {
             if (!checked) handleStartTailscaleServeDisable();
             else if (tailscaleHttpsEndpoint) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
           }}
-          aria-label={gt`Enable Tailscale HTTPS`}
+          aria-label={gt`Reuse system Tailscale`}
         />
       }
       managed={tailscaleEnabled ? undefined : remoteClientsDenial}
@@ -1508,16 +1513,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       title={gt`Embedded Tailscale`}
                       description={
                         mesh.error || meshError || (tailscaleEnabled
-                          ? gt`Turn off Tailscale HTTPS to switch to the embedded node.`
+                          ? gt`Turn off Reuse system Tailscale to switch to the embedded node.`
                           : mesh.phase === "online" ? (mesh.url?.endsWith(".t3mesh.invalid")
-                            ? gt`Private TLS · Scan with the 233 Android app.` : mesh.url)
+                            ? gt`Private TLS · Scan with Embedded Tailscale on Android.` : mesh.url)
                           : mesh.phase === "login" ? gt`Sign in to your existing tailnet.`
                           : mesh.enabled ? gt`Connecting…` : gt`Use a private node just for this app.`)
                       }
                       control={<Switch
                         aria-label={gt`Embedded Tailscale`}
                         checked={mesh.enabled}
-                        disabled={meshBusy || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
+                        disabled={meshBusy || isUpdatingTailscaleServe || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
                         onCheckedChange={(checked) => void changeMesh({ action: checked ? "enable" : "disable" })}
                       />}
                     />

@@ -32,19 +32,19 @@ export async function approveMeshRoute(pairingUrl: string): Promise<boolean> {
   const state = await snapshot();
   if (pinned && !state.enabled) throw new Error("Enable Embedded Tailscale to use this private pairing link.");
   if (!state.enabled) return true;
-  if (address.port || address.username || address.password) {
-    throw new Error("Embedded Tailscale uses the host’s HTTPS address on port 443.");
+  if ((pinned && address.port) || address.port === "0" || address.username || address.password) {
+    throw new Error("Use the exact Tailscale address from the computer’s pairing link.");
   }
   if (state.phase !== "online") throw new Error("Finish signing in to Tailscale, then connect again.");
-  if (!state.hosts.includes(address.hostname)) {
+  if (!state.hosts.includes(address.host)) {
     const approved = await new Promise<boolean>((resolve) =>
-      Alert.alert("Embedded Tailscale", pinned ? "Private TLS · " + address.hostname.slice(0, 12) : address.hostname, [
+      Alert.alert("Embedded Tailscale", pinned ? "Private TLS · " + address.hostname.slice(0, 12) : address.host, [
         { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
         { text: "Allow host", onPress: () => resolve(true) },
       ], { cancelable: true, onDismiss: () => resolve(false) }),
     );
     if (!approved) return false;
-    const updated: MeshState = JSON.parse(await native.configure(true, [...state.hosts, address.hostname]));
+    const updated: MeshState = JSON.parse(await native.configure(true, [...state.hosts, address.host]));
     if (updated.phase !== "online") throw new Error(updated.error ?? "Wait for Tailscale, then retry.");
   }
   const controller = new AbortController();

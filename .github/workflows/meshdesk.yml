@@ -1,347 +1,53 @@
-name: T3 Code 233 · unofficial Windows and Android builds
+name: Raymond branch releases
 on:
-  push:
-    branches: [meshdesk]
+  schedule:
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  DESKTOP_VERSION: 0.1.17-nightly.20261218.2-233
-  T3CODE_MOBILE_VERSION: 2.6.2-233
+  T3CODE_TELEMETRY_ENABLED: "0"
+  EXPO_NO_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
   T3CODE_MOBILE_UPDATES_ENABLED: "0"
-  T3CODE_TELEMETRY_CHANNEL: dev
+  T3CODE_DESKTOP_UPDATE_REPOSITORY: jung233/t3code
 concurrency:
-  group: t3-233-${{ github.sha }}
-  cancel-in-progress: true
+  group: raymond-release
+  cancel-in-progress: false
 jobs:
-  device-qa:
-    name: Package the test-only Android instrumentation
-    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[device-qa]')
+  prepare:
+    name: Select the next upstream release
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/device-qa
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-      - name: Compile a headless check against the released binding
-        env:
-          SUBJECT: ${{ github.event.head_commit.message }}
-          GH_TOKEN: ${{ github.token }}
-        working-directory: scripts/device-qa
-        run: |
-          set -euo pipefail
-          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[device-qa\] ([0-9]+)$/\1/p')"
-          [[ "$run_id" =~ ^[0-9]+$ ]]
-          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e '.head_branch=="meshdesk" and .conclusion=="success"'
-          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n mesh-android
-          unset GH_TOKEN
-          unzip -p mesh.aar classes.jar > binding.jar
-          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          sdk="$ANDROID_HOME/platforms/android-36/android.jar"
-          echo "SDK_TOOLS=$tools" >> "$GITHUB_ENV"
-          mkdir classes dex
-          javac --release 11 -d classes -classpath "$sdk:binding.jar" NetworkCheck.java
-          jar cf tests.jar -C classes .
-          "$tools/d8" --lib "$sdk" --classpath binding.jar --min-api 26 --output dex tests.jar
-          "$tools/aapt2" link --manifest AndroidManifest.xml -I "$sdk" -o test.apk
-          (cd dex && zip -0q ../test.apk classes.dex)
-          "$tools/zipalign" -f 4 test.apk aligned.apk
-      - name: Sign for the matching T3 Code test target
-        working-directory: scripts/device-qa
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          store="$RUNNER_TEMP/instrumentation.p12"
-          trap 'rm -f "$store"' EXIT
-          (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$store")
-          "$SDK_TOOLS/apksigner" sign --ks-type PKCS12 --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-            --out device-check.apk aligned.apk
-          "$SDK_TOOLS/apksigner" verify --print-certs device-check.apk | grep -F '41a39f8d8eee194742baa779930a90a9b42fe6edea6b6a33d155e6f8e1aafc0f'
-          sha256sum device-check.apk
-      - uses: actions/upload-artifact@v7
-        with:
-          name: android-instrumentation
-          retention-days: 1
-          path: scripts/device-qa/device-check.apk
-          if-no-files-found: error
-
-  android-native-check:
-    name: Exercise the Android binding on the emulator's native ABI
-    if: contains(github.event.head_commit.message, '[native-android]') || contains(github.event.head_commit.message, '[test-base]')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    permissions:
-      actions: read
-      contents: read
-    env:
-      APP_VARIANT: production
-      EXPO_NO_GIT_STATUS: "1"
-      ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
-      MOBILE_VERSION: v0.0.0-20261210021432-8278c22f72ca
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: packages/mesh/go.mod
-          cache-dependency-path: packages/mesh/go.mod
-      - name: Prepare an isolated pairing host and emulator control server
-        if: contains(github.event.head_commit.message, '[phone-pair]')
-        working-directory: packages/mesh
-        run: |
-          set -euo pipefail
-          go test -c -mod=mod -tags meshcheck,ts_omit_logtail -o "$RUNNER_TEMP/phone-fixture" ./cmd/mesh-host
-          # Only the temporary x86_64 fixture connects to the runner's test control server.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("mobile/mesh.go")
-          source = p.read_text()
-          assignment = "\tc.server = s\n"
-          assert source.count(assignment) == 1
-          p.write_text(source.replace(assignment, '\ts.ControlURL = "http://127.0.0.1:34987"\n' + assignment))
-          PY
-      - uses: actions/upload-artifact@v7
-        if: contains(github.event.head_commit.message, '[phone-pair]')
-        with:
-          name: private-pairing-host
-          retention-days: 1
-          path: ${{ runner.temp }}/phone-fixture
-          if-no-files-found: error
-      - name: Build the same gomobile bindings for x86_64
-        working-directory: packages/mesh
-        run: |
-          set -euo pipefail
-          export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
-          go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
-          gomobile bind -target=android/amd64 -androidapi 26 -tags=ts_omit_logtail -ldflags="-s -w" -o mesh.aar ./mobile
-          dest=../../apps/mobile/modules/mesh-network/android
-          mkdir -p "$dest/libs" "$dest/src/main/jniLibs/x86_64"
-          unzip -p mesh.aar classes.jar > "$dest/libs/mesh.jar"
-          unzip -p mesh.aar jni/x86_64/libgojni.so > "$dest/src/main/jniLibs/x86_64/libgojni.so"
-      - name: Refresh only the binding in an existing emulator fixture
-        if: contains(github.event.head_commit.message, '[test-base]')
-        env:
-          SUBJECT: ${{ github.event.head_commit.message }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[test-base\] ([0-9]+)$/\1/p')"
-          [[ "$id" =~ ^[0-9]+$ ]]
-          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .head_branch)" == "meshdesk" ]]
-          apkdir="$GITHUB_WORKSPACE/apps/mobile/android/app/build/outputs/apk/release"
-          mkdir -p "$apkdir" "$RUNNER_TEMP/repack/lib/x86_64"
-          cp apps/mobile/modules/mesh-network/android/src/main/jniLibs/x86_64/libgojni.so "$RUNNER_TEMP/repack/lib/x86_64/"
-          cd "$RUNNER_TEMP/repack"
-          gh run download "$id" -R "$GITHUB_REPOSITORY" -n emulator-only
-          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          zip -dq app-release.apk lib/x86_64/libgojni.so 'META-INF/*.RSA' 'META-INF/*.SF' 'META-INF/MANIFEST.MF'
-          zip -0 -q app-release.apk lib/x86_64/libgojni.so
-          "$tools/zipalign" -P 16 -f 4 app-release.apk aligned.apk
-          keytool -genkeypair -keystore emulator.p12 -storepass android -alias temporary -keyalg RSA -dname "CN=Ephemeral fixture" -validity 1
-          "$tools/apksigner" sign --ks emulator.p12 --ks-pass pass:android --out "$apkdir/app-release.apk" aligned.apk
-      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
-        if: "!contains(github.event.head_commit.message, '[test-base]')"
-        with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
-        if: "!contains(github.event.head_commit.message, '[test-base]')"
-      - name: Build an emulator-only copy of the app
-        if: "!contains(github.event.head_commit.message, '[test-base]')"
-        run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          export PATH="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin:$PATH"
-          cd apps/mobile
-          pnpm exec expo prebuild --clean --platform android --no-install
-          cd android
-          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=x86_64
-      - uses: actions/upload-artifact@v7
-        with:
-          name: emulator-only
-          retention-days: 1
-          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-  upload-draft:
-    name: Attach existing verified artifacts to the maintainer's draft
-    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[stage-assets]')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      actions: read
       contents: write
-    steps:
-      - name: Check the build and upload matching artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SUBJECT: ${{ github.event.head_commit.message }}
-        run: |
-          set -euo pipefail
-          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[stage-assets\] ([0-9]+)$/\1/p')"
-          [[ "$run_id" =~ ^[0-9]+$ ]]
-          repo="$GITHUB_REPOSITORY"
-          tag="v$DESKTOP_VERSION"
-          gh api "repos/$repo/actions/runs/$run_id" > run.json
-          jq -e '.head_branch == "meshdesk" and .event == "push" and .path == ".github/workflows/meshdesk.yml" and .conclusion == "success"' run.json
-          sha="$(jq -r .head_sha run.json)"
-          [[ "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" == "$sha" ]]
-          gh release view "$tag" -R "$repo" --json targetCommitish,isDraft,assets > draft.json
-          jq -e --arg sha "$sha" '.isDraft and .targetCommitish == $sha and (.assets|length) == 0' draft.json
-          gh api "repos/$repo/actions/runs/$run_id/jobs" --jq '.jobs | map(select(.name | startswith("Build ")))' > jobs.json
-          jq -e 'length == 4 and all(.[]; .conclusion == "success")' jobs.json
-          gh run download "$run_id" -R "$repo" -n windows-installer -D win
-          gh run download "$run_id" -R "$repo" -n android-installer -D android
-          win="T3-Code-$DESKTOP_VERSION-x64.exe"
-          apk="T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
-          mv "win/$win" "android/$apk" .
-          sha256sum "$win" "$apk" | tee SHA256SUMS.txt
-          gh release upload "$tag" "$win" "$apk" SHA256SUMS.txt --repo "$repo"
-
-  desktop-check:
-    name: Open an older project and exercise the packaged Windows bridge
-    if: contains(github.event.head_commit.message, '[win-check]')
-    runs-on: windows-2025
     timeout-minutes: 20
-    permissions:
-      actions: read
-      contents: read
+    outputs:
+      source: ${{ steps.plan.outputs.source }}
+      channel: ${{ steps.plan.outputs.channel }}
+      version: ${{ steps.plan.outputs.version }}
+      code: ${{ steps.plan.outputs.code }}
+      upstream: ${{ steps.plan.outputs.upstream }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
-      - uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter=@t3tools/scripts...
-      - name: Install the checked Nightly package and launch the migration fixture
-        shell: pwsh
+          ref: meshdesk
+          sparse-checkout: .github/raymond
+      - id: plan
         env:
-          SUBJECT: ${{ github.event.head_commit.message }}
           GH_TOKEN: ${{ github.token }}
-          T3CODE_VERIFY_EMBEDDED: "1"
-        run: |
-          if ($env:SUBJECT -notmatch '\[win-check\] ([0-9]+)') { throw "Expected a Windows run ID" }
-          $runId = $Matches[1]
-          if ((gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" --jq .head_branch) -ne 'meshdesk') { throw "Expected a 233 build" }
-          gh run download $runId -R $env:GITHUB_REPOSITORY -n windows-installer -D release
-          if ($LASTEXITCODE -ne 0) { throw "Installer missing" }
-          Remove-Item Env:GH_TOKEN
-          $installer = Get-Item -LiteralPath "release/T3-Code-$env:DESKTOP_VERSION-x64.exe"
-          Get-FileHash $installer.FullName -Algorithm SHA256 | Format-List
-          $result = Start-Process -FilePath $installer.FullName -ArgumentList @("/S","/currentuser") -WindowStyle Hidden -PassThru -Wait
-          if ($result.ExitCode -ne 0) { throw "Installer exit $($result.ExitCode)" }
-          node --experimental-strip-types scripts/smoke-desktop-app.ts --executable "$env:LOCALAPPDATA\Programs\t3code\T3 Code (Nightly).exe"
-
-  emulator:
-    name: Open signed APK on a fresh Android device
-    needs: [android-native-check]
-    if: always() && !cancelled() && (contains(github.event.head_commit.message, '[apk-check]') || needs.android-native-check.result == 'success')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - name: Prepare Android 14 with Google APIs
-        run: |
-          set -euo pipefail
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          sudo setfacl -m "u:$USER:rw" /dev/kvm
-          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image="system-images;android-34;google_apis;x86_64"
-          "$tools/sdkmanager" "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log"
-          echo no | "$tools/avdmanager" create avd --name t3-233 --package "$image" --device pixel_6 --force
-          ini="$(find "$ANDROID_AVD_HOME" "$HOME" -name t3-233.ini -type f -print -quit)"
-          test -n "$ini"
-          export ANDROID_AVD_HOME="$(dirname "$ini")"
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx t3-233
-      - name: Load the selected Android artifact and verify opt-in sign-in
-        env:
-          SUBJECT: ${{ github.event.head_commit.message }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          adb version
-          adb start-server
-          run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[apk-check\] ([0-9]+)$/\1/p')"
-          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[test-base]"* ]]; then
-            run_id="$GITHUB_RUN_ID"
-          fi
-          [[ "$run_id" =~ ^[0-9]+$ ]]
-          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_branch)" == "meshdesk" ]]
-          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[x86]"* || "$SUBJECT" == *"[test-base]"* ]]; then
-            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n emulator-only -D "$RUNNER_TEMP/signed"
-            apk="$RUNNER_TEMP/signed/app-release.apk"
-          else
-            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n android-installer -D "$RUNNER_TEMP/signed"
-            apk="$RUNNER_TEMP/signed/T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
-          fi
-          sha256sum "$apk"
-          "$ANDROID_HOME/emulator/emulator" -avd t3-233 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
-          android_pid=$!
-          for attempt in {1..60}; do
-            kill -0 "$android_pid" || exit 1
-            if adb get-state 2>/dev/null | grep -q device; then break; fi
-            sleep 3
-          done
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-          adb shell input keyevent 82
-          if [[ "$SUBJECT" =~ \[phone-pair\]\ ([0-9]+) ]]; then
-            cli_run="${BASH_REMATCH[1]}"
-            [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$cli_run" --jq .head_branch)" == "meshdesk" ]]
-            export T3_PAIR_DIR="$RUNNER_TEMP/phone-pair"
-            mkdir -p "$T3_PAIR_DIR/runtime" "$T3_PAIR_DIR/home"
-            gh run download "$cli_run" -R "$GITHUB_REPOSITORY" -n wsl-runtime -D "$T3_PAIR_DIR/linux"
-            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n private-pairing-host -D "$T3_PAIR_DIR"
-            unset GH_TOKEN
-            tar xzf "$T3_PAIR_DIR"/linux/t3-*-linux-x64.tar.gz -C "$T3_PAIR_DIR/runtime" --strip-components 1
-            chmod +x "$T3_PAIR_DIR/phone-fixture"
-            python3 scripts/verify-233-pairing.py "$apk"
-          else
-            unset GH_TOKEN
-            python3 scripts/verify-233-android.py "$apk"
-          fi
+        run: python3 .github/raymond/prepare.py
 
   pairing:
+    if: needs.prepare.outputs.source != ''
+    needs: prepare
     name: Check two private nodes and HTTP credential exchange
-    if: contains(github.event.head_commit.message, '[network-check]') || contains(github.event.head_commit.message, '[draft-233]') || contains(github.event.head_commit.message, '[test-base]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.prepare.outputs.source }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -360,7 +66,8 @@ jobs:
         run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
 
   core:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]') && !contains(github.event.head_commit.message, '[device-qa]')"
+    if: needs.prepare.outputs.source != ''
+    needs: prepare
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -372,6 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.prepare.outputs.source }}
           persist-credentials: false
           sparse-checkout: packages/mesh
       - uses: actions/cache@v5
@@ -400,7 +108,7 @@ jobs:
           gofmt -w ./cmd ./internal ./mobile
       - name: Check identity, access revocation and private TLS
         if: steps.native.outputs.cache-hit != 'true'
-        run: go test -mod=readonly -tags=ts_omit_logtail ./internal/node ./cmd/mesh-host
+        run: go test -mod=readonly -tags=ts_omit_logtail ./internal/node ./cmd/mesh-host ./mobile
       - name: Compile embedded Windows host
         if: steps.native.outputs.cache-hit != 'true'
         run: |
@@ -436,13 +144,18 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]') && !contains(github.event.head_commit.message, '[device-qa]')"
+    if: needs.prepare.outputs.source != ''
+    needs: prepare
+    env:
+      DESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
+      TRACK: ${{ needs.prepare.outputs.channel }}
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.prepare.outputs.source }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci-deps
         with:
@@ -451,12 +164,14 @@ jobs:
         run: node scripts/update-release-package-versions.ts "$DESKTOP_VERSION"
       - name: Check session and WebSocket grant isolation
         working-directory: apps/server
-        run: vp test run src/auth/SessionStore.test.ts
+        run: vp test run src/auth/SessionStore.test.ts src/telemetry/AnalyticsService.test.ts
       - name: Build desktop and web
         env:
           APP_VERSION: ${{ env.DESKTOP_VERSION }}
           NODE_OPTIONS: --max-old-space-size=8192
         run: vp run build:desktop:bundle
+      - name: Check packaged server and desktop privacy
+        run: python3 .github/raymond/privacy.py apps/server/dist apps/desktop/dist-electron
       - name: Preserve transfer manifest
         run: |
           manifest=apps/server/dist/client/.vite/manifest.json
@@ -471,7 +186,9 @@ jobs:
       - name: Build the matching Linux x64 runtime for Windows Subsystem for Linux
         run: |
           command -v patchelf || (sudo apt-get update && sudo apt-get install -y patchelf)
-          node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+          brand=production
+          if [ "$TRACK" = nightly ]; then brand=nightly; fi
+          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
           node apps/server/scripts/cli.ts build-exe --verbose
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p "$RUNNER_TEMP/monitor/linux-x64"
@@ -486,14 +203,17 @@ jobs:
 
   windows:
     name: Build Nightly-compatible Windows x64 installer
-    needs: [core, bundle]
+    needs: [prepare, core, bundle]
+    env:
+      DESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
+      TRACK: ${{ needs.prepare.outputs.channel }}
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
       - name: Checkout
         shell: bash
         env:
-          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_REF: ${{ needs.prepare.outputs.source }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
@@ -554,7 +274,9 @@ jobs:
         shell: pwsh
         env:
           T3CODE_VERIFY_EMBEDDED: "1"
-        run: node --experimental-strip-types scripts/smoke-desktop-app.ts --executable "$env:LOCALAPPDATA\Programs\t3code\T3 Code (Nightly).exe"
+        run: |
+          $name = if ($env:TRACK -eq 'nightly') { "T3 Code (Nightly).exe" } else { "T3 Code.exe" }
+          node --experimental-strip-types scripts/smoke-desktop-app.ts --executable "$env:LOCALAPPDATA\Programs\t3code\$name"
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -566,18 +288,23 @@ jobs:
 
   android:
     name: Build Android installer
-    needs: [core]
+    needs: [prepare, core]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
     env:
       APP_VARIANT: production
+      T3CODE_MOBILE_VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_MOBILE_BUILD_CODE: ${{ needs.prepare.outputs.code }}
       EXPO_NO_GIT_STATUS: "1"
       ORG_GRADLE_PROJECT_reactNativeArchitectures: arm64-v8a
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+          persist-credentials: false
 
       - name: Download mesh Android library
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -622,12 +349,35 @@ jobs:
 
       - name: Generate Android project
         working-directory: apps/mobile
-        run: pnpm exec expo prebuild --clean --platform android --no-install
+        run: |
+          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts
+          pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK
         working-directory: apps/mobile/android
         run: ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a
 
+      - name: Check packaged APK privacy
+        run: python3 .github/raymond/privacy.py apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-build
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
+
+  sign:
+    name: Sign the Android upgrade with the existing key
+    needs: [prepare, android]
+    runs-on: ubuntu-24.04
+    env:
+      T3CODE_MOBILE_VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_MOBILE_BUILD_CODE: ${{ needs.prepare.outputs.code }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-build
       - name: Sign and verify APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -641,7 +391,7 @@ jobs:
           : "${ANDROID_KEY_PASSWORD:?Set the ANDROID_KEY_PASSWORD repository secret}"
           : "${ANDROID_KEY_ALIAS:?Set the ANDROID_KEY_ALIAS repository secret}"
 
-          apk="$GITHUB_WORKSPACE/apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          apk="$GITHUB_WORKSPACE/app-release.apk"
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -n 1)"
           apksigner="$build_tools/apksigner"
@@ -652,7 +402,7 @@ jobs:
           test -s "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
           "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/manifest.txt"
-          grep -F "package: name='com.t3tools.t3code'" "$RUNNER_TEMP/manifest.txt" | grep -F "versionCode='2'" | grep -F "versionName='$T3CODE_MOBILE_VERSION'"
+          grep -F "package: name='com.t3tools.t3code'" "$RUNNER_TEMP/manifest.txt" | grep -F "versionCode='$T3CODE_MOBILE_BUILD_CODE'" | grep -F "versionName='$T3CODE_MOBILE_VERSION'"
           "$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'io.github.jung233.meshdesk.network.MeshInitProvider'
           test -x "$apksigner"
           (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore")
@@ -675,36 +425,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  draft:
-    name: Stage the verified installers for release
-    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[draft-233]')
-    needs: [windows, android, pairing]
+  publish:
+    needs: [prepare, pairing, windows, sign, bundle]
+    name: Publish verified installers and update feeds
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          persist-credentials: false
-          sparse-checkout: docs/user
+          sparse-checkout: .github/raymond
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-installer
-          path: installers
+          path: assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: android-installer
-          path: installers
-      - name: Assemble release and SHA-256 checksums
-        working-directory: installers
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: wsl-runtime
+          path: assets
+      - name: Publish GitHub Release and advance the selected channel
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          win="T3-Code-$DESKTOP_VERSION-x64.exe"
-          apk="T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
-          sha256sum "$win" "$apk" | tee SHA256SUMS.txt
-          gh release create "v$DESKTOP_VERSION" "$win" "$apk" SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
-            --title "T3 Code Nightly $DESKTOP_VERSION · Windows + Android · 非官方构建" \
-            --notes-file ../docs/user/embedded-tailscale-233.md
+          SOURCE: ${{ needs.prepare.outputs.source }}
+          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TRACK: ${{ needs.prepare.outputs.channel }}
+          CODE: ${{ needs.prepare.outputs.code }}
+        run: python3 .github/raymond/publish.py
