@@ -8,7 +8,7 @@ import subprocess as sp
 import tempfile
 
 from publish import update_feed
-from versioning import RELEASE, feed_files, plan, product_path
+from versioning import RELEASE, feed_files, plan, product_path, release_history
 
 repo = "jung233/t3code"
 upstream = "pingdotgg/t3code"
@@ -102,9 +102,15 @@ def changed_since(previous):
             return True
     return False
 
+def releases_for(repository):
+    return release_history(
+        lambda page: api(f"{repository}/releases?per_page=100&page={page}"),
+        upstream=repository == upstream,
+    )
+
 def next_release():
-    releases = api(f"{upstream}/releases?per_page=100")
-    local = {r["tag_name"]: r for r in api(f"{repo}/releases?per_page=100") if not r["draft"]}
+    releases = releases_for(upstream)
+    local = {r["tag_name"]: r for r in releases_for(repo) if not r["draft"]}
     state = reconcile_feeds(local.values())
     changed = changed_since(state["branchCommit"]) if state else False
     return plan(releases, local, state, changed)

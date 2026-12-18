@@ -1,6 +1,6 @@
 import json
 import unittest
-from versioning import RELEASE, advance, feed_files, plan, product_path
+from versioning import RELEASE, advance, feed_files, plan, product_path, release_history
 
 BASE = "v0.1.17-nightly.20261218.6399"
 NEXT = "v0.1.17-nightly.20261218.6412"
@@ -10,6 +10,21 @@ def release(tag, seq=1):
     return {"tag_name": tag, "draft": False, "id": seq, "published_at": f"2026-12-18T0{seq}:55:00Z"}
 
 class Versioning(unittest.TestCase):
+    def test_fork_releases_span_pages(self):
+        first = [dict(release(NEXT + f"-raymond-branch-0.{i}"), id=i) for i in range(101, 1, -1)]
+        pages = {1: first, 2: [first[-1], release(ONE)]}
+        tags = [r["tag_name"] for r in release_history(pages.__getitem__)]
+        self.assertEqual(len(tags), 101)
+        self.assertIsNone(plan([release(NEXT, 2), release(BASE)], tags, STATE, False))
+
+    def test_upstream_backlog_crosses_a_page(self):
+        backlog = [dict(release(f"v1.0.{i}", 2), id=i) for i in range(101, 1, -1)]
+        old = [dict(release(f"v0.0.{i}"), id=i, published_at="2025-01-01T00:00:00Z")
+               for i in range(201, 301)]
+        pages = {1: backlog, 2: [release(BASE), *old[:99]], 3: old}
+        history = release_history(pages.__getitem__, upstream=True)
+        self.assertEqual(plan(history, [], None, False)[1], ONE)
+
     def test_first(self):
         self.assertEqual(plan([release(BASE)], [], None, True)[1], ONE)
         tagged = plan([release(NEXT, 2), release(BASE)], [BASE + "-raymond-branch"], None, True)

@@ -7,6 +7,22 @@ FIRST_NIGHTLY = "2026-12-18T01:50:19Z"
 OFFICIAL = re.compile(r"v\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?")
 RELEASE = re.compile(rf"(?P<official>{OFFICIAL.pattern})-raymond-branch-(?P<revision>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))")
 
+def release_history(fetch_page, *, upstream=False):
+    """Keep older official tags visible when fork-only releases fill a page."""
+    page = 1
+    seen = set()
+    while True:
+        batch = fetch_page(page)
+        for release in batch:
+            if release["id"] not in seen:
+                seen.add(release["id"])
+                yield release
+        if len(batch) < 100:
+            return
+        if upstream and all(r["published_at"] and r["published_at"] < FIRST_NIGHTLY for r in batch):
+            return
+        page += 1
+
 def product_path(path):
     if re.search(r"(^|/)(__tests__|tests?|fixtures|docs)(/|$)|(?:\.test|\.spec|_test)\.\w+$|\.md$", path):
         return False
