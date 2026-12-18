@@ -14,7 +14,33 @@ concurrency:
   group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  pairing:
+    name: Check two private nodes and HTTP credential exchange
+    if: contains(github.event.head_commit.message, '[network-check]') || contains(github.event.head_commit.message, '[draft-233]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/mesh/go.mod
+          cache-dependency-path: packages/mesh/go.mod
+      - name: Pair two app nodes through an isolated test control server
+        working-directory: packages/mesh
+        run: go test -mod=mod -tags meshcheck -run '^TestPrivateTailnetPairing$' -count=1 -timeout=2m -v ./cmd/mesh-host
+      - uses: ./.github/actions/setup-ci-deps
+        if: always()
+        with:
+          install-args: --filter=t3... --filter=@t3tools/scripts...
+      - name: Exercise T3 pairing and reject session replay from a second device
+        if: always()
+        working-directory: apps/server
+        run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
+
   core:
+    if: "!contains(github.event.head_commit.message, '[network-check]')"
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -90,6 +116,7 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
+    if: "!contains(github.event.head_commit.message, '[network-check]')"
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -325,7 +352,7 @@ jobs:
   draft:
     name: Stage the verified installers for release
     if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[draft-233]')
-    needs: [windows, android]
+    needs: [windows, android, pairing]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
