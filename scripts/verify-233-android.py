@@ -36,6 +36,10 @@ def screen():
 def expose_arm64_libraries(apk):
     # On translated AVDs SoLoader looks under lib/x86_64 in the archive.
     # Put the signed archive's own arm64 libraries in Android's native library directory.
+    with zipfile.ZipFile(apk) as archive:
+        if "lib/x86_64/libgojni.so" in archive.namelist():
+            print("Using native x86_64 Android binding", flush=True)
+            return
     if adb("shell", "getprop", "ro.kernel.qemu") != "1" or adb("shell", "getprop", "ro.product.cpu.abi") != "x86_64":
         return
     print(adb("root"))

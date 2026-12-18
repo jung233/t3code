@@ -14,6 +14,64 @@ concurrency:
   group: t3-233-${{ github.sha }}
   cancel-in-progress: true
 jobs:
+  android-native-check:
+    name: Exercise the Android binding on the emulator's native ABI
+    if: contains(github.event.head_commit.message, '[native-android]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
+      MOBILE_VERSION: v0.0.0-20261210021432-8278c22f72ca
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/mesh/go.mod
+          cache-dependency-path: packages/mesh/go.mod
+      - name: Build the same gomobile bindings for x86_64
+        working-directory: packages/mesh
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
+          go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
+          gomobile bind -target=android/amd64 -androidapi 26 -ldflags="-s -w" -o mesh.aar ./mobile
+          dest=../../apps/mobile/modules/mesh-network/android
+          mkdir -p "$dest/libs" "$dest/src/main/jniLibs/x86_64"
+          unzip -p mesh.aar classes.jar > "$dest/libs/mesh.jar"
+          unzip -p mesh.aar jni/x86_64/libgojni.so > "$dest/src/main/jniLibs/x86_64/libgojni.so"
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/mobile...
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
+      - name: Build an emulator-only copy of the app
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          export PATH="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin:$PATH"
+          cd apps/mobile
+          pnpm exec expo prebuild --clean --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emulator-only
+          retention-days: 1
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
   upload-draft:
     name: Attach existing verified artifacts to the maintainer's draft
     if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && contains(github.event.head_commit.message, '[stage-assets]')
@@ -89,7 +147,8 @@ jobs:
 
   emulator:
     name: Open signed APK on a fresh Android device
-    if: contains(github.event.head_commit.message, '[apk-check]')
+    needs: [android-native-check]
+    if: always() && !cancelled() && (contains(github.event.head_commit.message, '[apk-check]') || needs.android-native-check.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -125,10 +184,18 @@ jobs:
           adb version
           adb start-server
           run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[apk-check\] ([0-9]+)$/\1/p')"
+          if [[ "$SUBJECT" == *"[native-android]"* ]]; then
+            run_id="$GITHUB_RUN_ID"
+          fi
           [[ "$run_id" =~ ^[0-9]+$ ]]
           [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_branch)" == "meshdesk" ]]
-          gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n android-installer -D "$RUNNER_TEMP/signed"
-          apk="$RUNNER_TEMP/signed/T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
+          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[x86]"* ]]; then
+            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n emulator-only -D "$RUNNER_TEMP/signed"
+            apk="$RUNNER_TEMP/signed/app-release.apk"
+          else
+            gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n android-installer -D "$RUNNER_TEMP/signed"
+            apk="$RUNNER_TEMP/signed/T3-Code-$T3CODE_MOBILE_VERSION-android-arm64-v8a.apk"
+          fi
           sha256sum "$apk"
           "$ANDROID_HOME/emulator/emulator" -avd t3-233 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
@@ -168,7 +235,7 @@ jobs:
         run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
 
   core:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]')"
     name: Build embedded network libraries
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -244,7 +311,7 @@ jobs:
             packages/mesh/**/*.go
 
   bundle:
-    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]')"
+    if: "!contains(github.event.head_commit.message, '[network-check]') && !contains(github.event.head_commit.message, '[apk-check]') && !contains(github.event.head_commit.message, '[win-check]') && !contains(github.event.head_commit.message, '[stage-assets]') && !contains(github.event.head_commit.message, '[native-android]')"
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
