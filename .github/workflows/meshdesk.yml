@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  DESKTOP_VERSION: 0.1.17-nightly.20261218.1-233
+  DESKTOP_VERSION: 0.1.17-nightly.20261218.2-233
   T3CODE_MOBILE_VERSION: 2.6.2-233
   T3CODE_MOBILE_UPDATES_ENABLED: "0"
   T3CODE_TELEMETRY_CHANNEL: dev
@@ -16,10 +16,11 @@ concurrency:
 jobs:
   android-native-check:
     name: Exercise the Android binding on the emulator's native ABI
-    if: contains(github.event.head_commit.message, '[native-android]')
+    if: contains(github.event.head_commit.message, '[native-android]') || contains(github.event.head_commit.message, '[test-base]')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
+      actions: read
       contents: read
     env:
       APP_VARIANT: production
@@ -45,12 +46,34 @@ jobs:
           export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
           go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
-          gomobile bind -target=android/amd64 -androidapi 26 -ldflags="-s -w" -o mesh.aar ./mobile
+          gomobile bind -target=android/amd64 -androidapi 26 -tags=ts_omit_logtail -ldflags="-s -w" -o mesh.aar ./mobile
           dest=../../apps/mobile/modules/mesh-network/android
           mkdir -p "$dest/libs" "$dest/src/main/jniLibs/x86_64"
           unzip -p mesh.aar classes.jar > "$dest/libs/mesh.jar"
           unzip -p mesh.aar jni/x86_64/libgojni.so > "$dest/src/main/jniLibs/x86_64/libgojni.so"
+      - name: Refresh only the binding in an existing emulator fixture
+        if: contains(github.event.head_commit.message, '[test-base]')
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[test-base\] ([0-9]+)$/\1/p')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .head_branch)" == "meshdesk" ]]
+          apkdir="$GITHUB_WORKSPACE/apps/mobile/android/app/build/outputs/apk/release"
+          mkdir -p "$apkdir" "$RUNNER_TEMP/repack/lib/x86_64"
+          cp apps/mobile/modules/mesh-network/android/src/main/jniLibs/x86_64/libgojni.so "$RUNNER_TEMP/repack/lib/x86_64/"
+          cd "$RUNNER_TEMP/repack"
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n emulator-only
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          zip -dq app-release.apk lib/x86_64/libgojni.so 'META-INF/*.RSA' 'META-INF/*.SF' 'META-INF/MANIFEST.MF'
+          zip -0 -q app-release.apk lib/x86_64/libgojni.so
+          "$tools/zipalign" -P 16 -f 4 app-release.apk aligned.apk
+          keytool -genkeypair -keystore emulator.p12 -storepass android -alias temporary -keyalg RSA -dname "CN=Ephemeral fixture" -validity 1
+          "$tools/apksigner" sign --ks emulator.p12 --ks-pass pass:android --out "$apkdir/app-release.apk" aligned.apk
       - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        if: "!contains(github.event.head_commit.message, '[test-base]')"
         with:
           node-version-file: package.json
           cache: true
@@ -58,7 +81,9 @@ jobs:
             args:
               - --filter=@t3tools/mobile...
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
+        if: "!contains(github.event.head_commit.message, '[test-base]')"
       - name: Build an emulator-only copy of the app
+        if: "!contains(github.event.head_commit.message, '[test-base]')"
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
           export PATH="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin:$PATH"
@@ -174,7 +199,7 @@ jobs:
           export ANDROID_AVD_HOME="$(dirname "$ini")"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx t3-233
-      - name: Load the signed ARM64 artifact and verify opt-in sign-in
+      - name: Load the selected Android artifact and verify opt-in sign-in
         env:
           SUBJECT: ${{ github.event.head_commit.message }}
           GH_TOKEN: ${{ github.token }}
@@ -184,12 +209,12 @@ jobs:
           adb version
           adb start-server
           run_id="$(printf '%s' "$SUBJECT" | sed -nE 's/.*\[apk-check\] ([0-9]+)$/\1/p')"
-          if [[ "$SUBJECT" == *"[native-android]"* ]]; then
+          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[test-base]"* ]]; then
             run_id="$GITHUB_RUN_ID"
           fi
           [[ "$run_id" =~ ^[0-9]+$ ]]
           [[ "$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_branch)" == "meshdesk" ]]
-          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[x86]"* ]]; then
+          if [[ "$SUBJECT" == *"[native-android]"* || "$SUBJECT" == *"[x86]"* || "$SUBJECT" == *"[test-base]"* ]]; then
             gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n emulator-only -D "$RUNNER_TEMP/signed"
             apk="$RUNNER_TEMP/signed/app-release.apk"
           else
@@ -211,7 +236,7 @@ jobs:
 
   pairing:
     name: Check two private nodes and HTTP credential exchange
-    if: contains(github.event.head_commit.message, '[network-check]') || contains(github.event.head_commit.message, '[draft-233]')
+    if: contains(github.event.head_commit.message, '[network-check]') || contains(github.event.head_commit.message, '[draft-233]') || contains(github.event.head_commit.message, '[test-base]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -224,7 +249,7 @@ jobs:
           cache-dependency-path: packages/mesh/go.mod
       - name: Pair two app nodes through an isolated test control server
         working-directory: packages/mesh
-        run: go test -mod=mod -tags meshcheck -run '^TestPrivateTailnetPairing$' -count=1 -timeout=2m -v ./cmd/mesh-host
+        run: go test -mod=mod -tags meshcheck,ts_omit_logtail -run '^TestPrivateTailnetPairing$' -count=1 -timeout=2m -v ./cmd/mesh-host
       - uses: ./.github/actions/setup-ci-deps
         if: always()
         with:
@@ -252,7 +277,7 @@ jobs:
       - uses: actions/cache@v5
         id: native
         with:
-          key: mesh-native-v2-${{ hashFiles('packages/mesh/**') }}
+          key: mesh-native-v3-no-logtail-${{ hashFiles('packages/mesh/**') }}
           path: |
             packages/mesh/mesh-host.exe
             packages/mesh/mesh.aar
@@ -275,11 +300,11 @@ jobs:
           gofmt -w ./cmd ./internal ./mobile
       - name: Check identity, access revocation and private TLS
         if: steps.native.outputs.cache-hit != 'true'
-        run: go test -mod=readonly ./internal/node ./cmd/mesh-host
+        run: go test -mod=readonly -tags=ts_omit_logtail ./internal/node ./cmd/mesh-host
       - name: Compile embedded Windows host
         if: steps.native.outputs.cache-hit != 'true'
         run: |
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=mod -tags=ts_omit_logtail -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
       - uses: actions/upload-artifact@v7
         with:
           name: mesh-windows
@@ -291,7 +316,7 @@ jobs:
           export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
           go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
-          gomobile bind -target=android/arm64 -androidapi 26 -ldflags="-s -w" -o mesh.aar ./mobile
+          gomobile bind -target=android/arm64 -androidapi 26 -tags=ts_omit_logtail -ldflags="-s -w" -o mesh.aar ./mobile
           unzip -l mesh.aar | grep libgojni.so
           unzip -p mesh.aar classes.jar > /tmp/mesh.jar
           javap -classpath /tmp/mesh.jar mesh.Mesh go.Seq
@@ -425,6 +450,12 @@ jobs:
         shell: pwsh
         run: ./scripts/verify-233-upgrade.ps1
 
+      - name: Load a previous session and toggle the embedded service
+        shell: pwsh
+        env:
+          T3CODE_VERIFY_EMBEDDED: "1"
+        run: node --experimental-strip-types scripts/smoke-desktop-app.ts --executable "$env:LOCALAPPDATA\Programs\t3code\T3 Code (Nightly).exe"
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -521,7 +552,7 @@ jobs:
           test -s "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
           "$build_tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/manifest.txt"
-          grep -F "package: name='com.t3tools.t3code'" "$RUNNER_TEMP/manifest.txt" | grep -F "versionName='$T3CODE_MOBILE_VERSION'"
+          grep -F "package: name='com.t3tools.t3code'" "$RUNNER_TEMP/manifest.txt" | grep -F "versionCode='2'" | grep -F "versionName='$T3CODE_MOBILE_VERSION'"
           "$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -F 'io.github.jung233.meshdesk.network.MeshInitProvider'
           test -x "$apksigner"
           (umask 077 && printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore")

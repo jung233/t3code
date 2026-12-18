@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,6 +58,10 @@ func Start(dir, hostsJSON, key string) error {
 	}
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
+	// Android app processes may have neither HOME nor a writable system temp directory.
+	if !filepath.IsAbs(dir) { return errors.New("expected app storage") }
+	if err := os.MkdirAll(dir, 0700); err != nil { return err }
+	if err := os.Setenv("TS_LOGS_DIR", dir); err != nil { return err }
 	mu.Lock()
 	if current != nil && current.status.Phase != "error" {
 		current.hosts = hosts
