@@ -166,6 +166,7 @@ def verify():
     end = time.monotonic() + 180
     last_screen = []
     activated = False
+    signing_out = False
     while time.monotonic() < end:
         time.sleep(2)
         if subprocess.run(["adb", "shell", "pidof", APP], stdout=subprocess.DEVNULL).returncode:
@@ -184,10 +185,20 @@ def verify():
         if activated and os.getenv("T3_PAIR_DIR") and any(label.startswith("Connected. Scan") for label in labels):
             pair_on_private_network(Path(os.environ["T3_PAIR_DIR"]), nodes, activity)
             return
+        if signing_out:
+            if "Use a private node for this app." in labels and "Sign out" not in labels:
+                print("Verified native sign-out returned the APK to its opt-in state.", flush=True)
+                adb("shell", "am", "force-stop", APP)
+                return
+            continue
         if activated and not os.getenv("T3_PAIR_DIR") and any("Sign in to Tailscale" in label for label in labels):
             print("Verified native module, private node startup and sign-in prompt.", flush=True)
-            adb("shell", "am", "force-stop", APP)
-            return
+            actions = [n for n in nodes if text_of(n) == "Sign out"]
+            if not actions:
+                raise RuntimeError("Missing sign-out action")
+            tap(max(actions, key=lambda n: n.get("clickable") == "true"))
+            signing_out = True
+            continue
         switches = [n for n in nodes if "Embedded Tailscale" in text_of(n)
                     and (n.get("checkable") == "true" or "Switch" in n.get("class", "") or n.get("clickable") == "true")]
         if not switches and "Embedded Tailscale" in labels:
