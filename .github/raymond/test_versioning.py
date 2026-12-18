@@ -1,0 +1,44 @@
+import json
+import unittest
+from versioning import RELEASE, advance, feed_files, plan, product_path
+
+BASE = "v0.1.17-nightly.20261218.6399"
+NEXT = "v0.1.17-nightly.20261218.6412"
+ONE = BASE + "-raymond-branch-0.1"
+STATE = {"branchVersion": "0.1", "versionCode": 219721819, "version": ONE[1:]}
+def release(tag, seq=1):
+    return {"tag_name": tag, "draft": False, "id": seq, "published_at": f"2026-12-18T0{seq}:55:00Z"}
+
+class Versioning(unittest.TestCase):
+    def test_first(self):
+        self.assertEqual(plan([release(BASE)], [], None, True)[1], ONE)
+        tagged = plan([release(NEXT, 2), release(BASE)], [BASE + "-raymond-branch"], None, True)
+        self.assertEqual(tagged[1], NEXT + "-raymond-branch-0.1")
+    def test_upstream_only(self):
+        result = plan([release(NEXT, 2), release(BASE)], [ONE], STATE, False)
+        self.assertEqual(result[1], NEXT + "-raymond-branch-0.1")
+        self.assertEqual(plan([release("v0.1.18", 2)], [ONE], STATE, False)[1], "v0.1.18-raymond-branch-0.1")
+    def test_fork_only(self):
+        state = dict(STATE, versionCode=500000000)
+        _, tag, code = plan([release(BASE)], [ONE], state, True)
+        self.assertEqual(tag, BASE + "-raymond-branch-0.2")
+        self.assertEqual(code, state["versionCode"] + 1)
+        self.assertEqual(advance("0.9"), "0.10")
+        self.assertIsNone(plan([release(BASE)], [ONE], STATE, False))
+        self.assertIsNone(plan([release(BASE)], [ONE, tag], STATE, True))
+    def test_combined(self):
+        self.assertEqual(plan([release(BASE), release(NEXT, 2)], [ONE], STATE, True)[1],
+                         NEXT + "-raymond-branch-0.2")
+        self.assertFalse(product_path("README.md"))
+        self.assertFalse(product_path("packages/mesh/cmd/mesh-host/android_pairing_test.go"))
+        self.assertTrue(product_path("apps/mobile/src/connection/mesh-recovery.ts"))
+        self.assertIsNone(RELEASE.fullmatch(ONE + "-test"))
+    def test_index(self):
+        desktop = {"version": ONE[1:], "sha512": "same", "path": "same.exe"}
+        indexes = feed_files("nightly", {"nightly.yml": json.dumps(desktop).encode(),
+            "server-nightly.json": b"{}"}, ONE[1:])
+        self.assertEqual(json.loads(indexes["desktop/nightly.yml"]), desktop)
+        self.assertEqual(json.loads(indexes["nightly.yml"]), dict(desktop, version=BASE[1:] + "-raymond-branch"))
+
+if __name__ == "__main__":
+    unittest.main()

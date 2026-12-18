@@ -500,9 +500,11 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
+  const branchVersion = /^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch-\d+\.\d+$/;
+  const branchBuild = branchVersion.test(environment.appVersion) || environment.appVersion.endsWith("-raymond-branch");
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+    (feed) => feed.provider === "github" && feed.owner === "jung233" && feed.repo === "t3code",
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
@@ -550,6 +552,7 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
+        if (branchBuild && !branchVersion.test(version)) return false;
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
@@ -627,7 +630,7 @@ export const make = Effect.gen(function* () {
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
-    const allowsPrerelease = channel === "nightly";
+    const allowsPrerelease = branchBuild || channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
     // An older build can lack migrations this one ran. Only a guarded track switch's own check
@@ -852,7 +855,7 @@ export const make = Effect.gen(function* () {
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+        branchBuild || isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;

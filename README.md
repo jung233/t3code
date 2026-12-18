@@ -4,14 +4,16 @@
   </a>
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">T3 Code · raymond-branch</h1>
+
+<p align="center"><a href="https://github.com/jung233/t3code/releases">Windows x64 EXE · Android ARM64 APK</a> · <a href="./docs/user/embedded-tailscale-233.md">升级与手机接入指南</a></p>
 
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
+  <a href="https://github.com/jung233/t3code/releases"><strong>Branch releases</strong></a> ·
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
+  <a href="https://github.com/jung233/t3code/releases">Android</a> ·
   <a href="https://app.t3.codes">Web</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
@@ -27,6 +29,30 @@ T3 Code runs the coding agents on your machine and gives them one fast interface
 
 It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
+## The difference
+
+[Raymond releases](https://github.com/jung233/t3code/releases) keep the full official version and add an independent branch version. In `0.1.17-nightly.20261218.6399-raymond-branch-0.1`, `0.1.17-nightly.20261218.6399` is the official Nightly and `0.1` is the branch revision. Upstream releases change the first part. New branch features and fixes advance the second.
+
+### Private connections
+
+- **Embedded Tailscale on Windows.** Sign in with an app-specific node and share only T3 Code.
+- **Embedded Tailscale on Android.** Pair by QR code and route approved hosts and ports through the app’s private node.
+- **Reuse system Tailscale.** Use the PC’s signed-in service and a private TLS certificate pinned by the phone. This works with Tailscale HTTPS certificates turned off.
+- **Device access.** Match the eight-character device code, approve each phone and revoke its live sessions from the PC.
+- ~~Share a desktop over Tailscale HTTPS Serve.~~ [Upstream supports Serve](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/desktop/src/backend/tailscaleEndpointProvider.ts).
+- **Protect existing routes.** Preserve another app’s saved Serve route even while its local server is asleep.
+- ~~Probe mobile connections on return to the foreground.~~ [Upstream handles app wakeups](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/mobile/src/connection/app-state-wakeups.ts).
+- **Recover private connections.** Restore the saved node and session after a cold start or suspension, refresh changed network routes and retry stalled connections.
+
+### Privacy and updates
+
+- **Local diagnostics.** Product analytics, device identification, relay trace uploads, mobile crash reporting and automatic agent feedback are disabled. The app also skips the GitHub star prompt and message counter.
+- **Windows upgrades.** Keep the Nightly installation, projects, settings, conversations and WSL integration. The built-in updater reads this fork’s releases.
+- **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
+- **Upstream tracking.** GitHub Actions merges official changes every 12 hours and checks published releases twice an hour. Windows, Android and the matching WSL runtime share one release version.
+
+[Upgrade and pairing guide / 升级与手机接入指南](docs/user/embedded-tailscale-233.md)
+
 ## What you get
 
 - **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
@@ -37,7 +63,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
-## Install
+## Upstream installation options
 
 ### Desktop app
 
