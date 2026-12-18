@@ -23,21 +23,32 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: packages/mesh
+      - uses: actions/cache@v5
+        id: native
+        with:
+          key: mesh-native-v1-${{ hashFiles('packages/mesh/**') }}
+          path: |
+            packages/mesh/mesh-host.exe
+            packages/mesh/mesh.aar
       - uses: actions/setup-go@v6
+        if: steps.native.outputs.cache-hit != 'true'
         with:
           go-version-file: packages/mesh/go.mod
           cache-dependency-path: packages/mesh/go.mod
       - uses: actions/setup-java@v5
+        if: steps.native.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: 17
       - name: Resolve pinned libraries
+        if: steps.native.outputs.cache-hit != 'true'
         run: |
           go version
           go mod download
           go mod verify
           gofmt -w ./cmd ./internal ./mobile
       - name: Compile embedded Windows host
+        if: steps.native.outputs.cache-hit != 'true'
         run: |
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags="-s -w" -o mesh-host.exe ./cmd/mesh-host
       - uses: actions/upload-artifact@v7
@@ -46,6 +57,7 @@ jobs:
           path: packages/mesh/mesh-host.exe
           if-no-files-found: error
       - name: Compile Android native binding
+        if: steps.native.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION

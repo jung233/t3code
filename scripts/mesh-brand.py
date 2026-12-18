@@ -194,8 +194,8 @@ def apply_source_changes() -> None:
     )
     replace_anchor(
         "scripts/build-desktop-artifact.ts",
-        'appId: DESKTOP_APP_ID,',
-        f'appId: platform === "win" ? "{WINDOWS_APP_ID}" : DESKTOP_APP_ID,',
+        'const DESKTOP_APP_ID = "com.t3tools.t3code";',
+        f'const DESKTOP_APP_ID = "{WINDOWS_APP_ID}";',
     )
     replace_anchor(
         "scripts/build-desktop-artifact.ts",
