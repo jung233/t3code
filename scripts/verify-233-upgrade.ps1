@@ -27,7 +27,7 @@ function Install-NightlyFixture([string] $path, [string] $version) {
 Install-NightlyFixture $prior $baseline
 New-Item -ItemType Directory -Force -Path $userdata | Out-Null
 $env:FIXTURE_DIR = $userdata
-node -e "const db = new (require('node:sqlite').Database)(require('node:path').join(process.env.FIXTURE_DIR,'statev2.sqlite')); db.exec('CREATE TABLE fixture(id INTEGER); INSERT INTO fixture VALUES(233)'); db.close()"
+node -e "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(require('node:path').join(process.env.FIXTURE_DIR,'statev2.sqlite')); db.exec('CREATE TABLE fixture(id INTEGER); INSERT INTO fixture VALUES(233)'); db.close()"
 if ($LASTEXITCODE -ne 0) { throw "Fixture creation failed" }
 Set-Content -LiteralPath (Join-Path $userdata "settings.json") -Value '{"fixture":233}'
 Set-Content -LiteralPath (Join-Path $userdata "desktop-settings.json") -Value '{"tailscaleServeEnabled":false}'

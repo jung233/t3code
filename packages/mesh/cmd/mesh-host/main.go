@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jung233/t3code/mesh/internal/node"
+	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
 
@@ -30,6 +32,21 @@ type peer struct {
 	Code    string    `json:"code"`
 	Allowed bool      `json:"allowed"`
 	Seen    time.Time `json:"-"`
+	Grant string      `json:"-"`
+	SessionPrefix string `json:"sessionPrefix,omitempty"`
+}
+
+type storedPeer struct {
+	Peer peer `json:"peer"`
+	Grant string `json:"grant"`
+}
+
+const approvalsKey ipn.StateKey = "t3code-233-device-grants"
+
+func (p *peer) bind(grant string) {
+	p.Grant = grant
+	p.SessionPrefix = fmt.Sprintf("mesh233-%x-", sha256.Sum256([]byte(grant)))
+	p.Allowed = true
 }
 type state struct {
 	Phase    string `json:"phase"`
@@ -45,7 +62,7 @@ type command struct {
 type gate struct {
 	sync.Mutex
 	server *tsnet.Server
-	path   string
+	store  ipn.StateStore
 	state  state
 	peers  map[string]peer
 	conns  map[net.Conn]string
@@ -65,40 +82,38 @@ func (g *gate) emit() {
 	_ = g.out.Encode(g.state)
 }
 func (g *gate) load() error {
-	b, err := os.ReadFile(g.path)
-	if errors.Is(err, os.ErrNotExist) {
+	b, err := g.store.ReadState(approvalsKey)
+	if errors.Is(err, ipn.ErrStateNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var records []peer
+	var records []storedPeer
 	if err := json.Unmarshal(b, &records); err != nil {
 		return err
 	}
-	for _, p := range records {
-		if p.Allowed {
+	for _, record := range records {
+		if record.Peer.Allowed && len(record.Grant) == 64 {
+			p := record.Peer
+			p.bind(record.Grant)
 			g.peers[p.ID] = p
 		}
 	}
 	return nil
 }
 func (g *gate) save() error {
-	records := []peer{}
+	records := []storedPeer{}
 	for _, p := range g.peers {
 		if p.Allowed {
-			records = append(records, p)
+			records = append(records, storedPeer{Peer: p, Grant: p.Grant})
 		}
 	}
 	data, err := json.Marshal(records)
 	if err != nil {
 		return err
 	}
-	tmp := g.path + ".new"
-	if err = os.WriteFile(tmp, data, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, g.path)
+	return g.store.WriteState(approvalsKey, data)
 }
 func (g *gate) update(cmd command) {
 	g.Lock()
@@ -114,7 +129,11 @@ func (g *gate) update(cmd command) {
 			g.emit()
 			return
 		}
-		p.Allowed = true
+		if !p.Allowed {
+			var secret [32]byte
+			rand.Read(secret[:])
+			p.bind(fmt.Sprintf("%x", secret))
+		}
 		g.peers[cmd.ID] = p
 	case "deny", "revoke":
 		delete(g.peers, cmd.ID)
@@ -182,6 +201,7 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 		}
 		g.conns[conn] = id
 		g.Unlock()
+		r.Header.Set("X-T3-Mesh-Grant", p.Grant)
 		defer func() { g.Lock(); delete(g.conns, conn); g.Unlock() }()
 		next.ServeHTTP(w, r)
 	})
@@ -212,17 +232,7 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 		return errors.New("Unable to open the private HTTPS listener.")
 	}
 	defer ln.Close()
-	proxy := &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(upstream)
-		pr.Out.Host = pr.In.Host
-		for k := range pr.Out.Header {
-			h := strings.ToLower(k)
-			if strings.HasPrefix(h, "tailscale-") || strings.HasPrefix(h, "x-forwarded-") || h == "forwarded" || h == "x-real-ip" {
-				pr.Out.Header.Del(k)
-			}
-		}
-		pr.SetXForwarded()
-	}}
+	proxy := upstreamProxy(upstream, host)
 	srv := &http.Server{
 		Handler: g.wrap(proxy, host), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
@@ -232,6 +242,25 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 	g.emit()
 	g.Unlock()
 	return srv.Serve(ln)
+}
+
+func upstreamProxy(upstream *url.URL, host string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.SetURL(upstream)
+		pr.Out.Host = pr.In.Host
+		for k := range pr.Out.Header {
+			h := strings.ToLower(k)
+			if strings.HasPrefix(h, "tailscale-") || strings.HasPrefix(h, "x-forwarded-") || h == "forwarded" || h == "x-real-ip" {
+				pr.Out.Header.Del(k)
+			}
+		}
+		pr.SetXForwarded()
+		// DPoP covers the URL seen by the phone, including the private alias scheme.
+		if node.Pinned(host) {
+			pr.Out.Header.Set("X-Forwarded-Proto", "http")
+		}
+		pr.Out.Header.Set("X-T3-Mesh-Grant", pr.In.Header.Get("X-T3-Mesh-Grant"))
+	}}
 }
 
 func main() {
@@ -244,11 +273,8 @@ func main() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	g := &gate{path: filepath.Join(*dir, "devices.json"), peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
+	g := &gate{peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
 	g.state.Phase = "starting"
-	if err := g.load(); err != nil {
-		os.Exit(3)
-	}
 	scan := bufio.NewScanner(os.Stdin)
 	if !scan.Scan() { return }
 	s, err := node.New(filepath.Join(*dir, "node"), "t3code-233-host", scan.Text(), func(link string) {
@@ -263,6 +289,10 @@ func main() {
 		os.Exit(4)
 	}
 	g.server = s
+	g.store = s.Store
+	if err := g.load(); err != nil {
+		os.Exit(3)
+	}
 	defer s.Close()
 	g.emit()
 	go func() {

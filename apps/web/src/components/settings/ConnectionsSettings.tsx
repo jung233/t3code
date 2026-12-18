@@ -486,6 +486,18 @@ function ConnectionsSettingsContent({
     setMeshError("");
     try {
       setMesh(await meshBridge(cmd));
+      if (cmd.action === "revoke" || cmd.action === "logout") {
+        const prefixes = mesh?.peers.flatMap((peer) =>
+          (cmd.action === "logout" || peer.id === cmd.id) && peer.sessionPrefix
+            ? [peer.sessionPrefix]
+            : [],
+        ) ?? [];
+        for (const session of desktopClientSessions) {
+          if (!session.current && prefixes.some((prefix) => session.sessionId.startsWith(prefix))) {
+            await handleRevokeDesktopClientSession(session.sessionId);
+          }
+        }
+      }
     } catch (error) {
       setMeshError(error instanceof Error ? error.message : gt`Check embedded Tailscale settings.`);
     } finally {

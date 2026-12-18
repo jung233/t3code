@@ -106,7 +106,6 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
       await stop(input.action === "logout");
       if (input.action === "logout") {
         rmSync(join(config.dir, "node"), { recursive: true, force: true });
-        rmSync(join(config.dir, "devices.json"), { force: true });
         rmSync(join(config.dir, "network.key"), { force: true });
       }
       break;

@@ -541,6 +541,7 @@ export const MeshStatus = Schema.Struct({
     name: Schema.String,
     code: Schema.String,
     allowed: Schema.Boolean,
+    sessionPrefix: Schema.optionalKey(Schema.String),
   })),
 });
 export type MeshStatus = typeof MeshStatus.Type;
