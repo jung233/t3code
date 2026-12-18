@@ -76,6 +76,24 @@ func TestAndroidPairing(t *testing.T) {
 	t.Cleanup(backend.Close)
 	upstream, _ := url.Parse(backend.URL)
 	g := &gate{server: host, store: host.Store, peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(io.Discard)}
+	if os.Getenv("T3_PAIR_MODE") == "system" {
+		st, err := host.Up(ctx)
+		if err != nil { t.Fatal(err) }
+		g.system, err = host.LocalClient()
+		if err != nil { t.Fatal(err) }
+		g.server = nil
+		g.store, err = node.OpenSystemStore(t.TempDir(), base64.StdEncoding.EncodeToString(make([]byte, 32)))
+		if err != nil { t.Fatal(err) }
+		g.listen = func(network, address string) (net.Listener, error) {
+			for _, ip := range st.TailscaleIPs {
+				if ip.Is4() && address == net.JoinHostPort(ip.String(), "443") {
+					return host.Listen(network, ":443")
+				}
+			}
+			return nil, fmt.Errorf("unexpected bind address %q", address)
+		}
+		t.Log("Using the existing host's LocalAPI and its private IPv4 address")
+	}
 	ended := make(chan error, 1)
 	go func() { ended <- g.serve(ctx, upstream) }()
 	var ready, pending, approved bool

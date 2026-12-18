@@ -39,6 +39,13 @@ jobs:
           [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$REVISION"
           git log -1 --format=%s | grep -E '^release: v.*-raymond-branch from [a-f0-9]{40}$'
+      - name: Load the current Android test harness
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          path: qa-harness
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /packages/mesh/cmd/mesh-host/android_pairing_test.go
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -51,6 +58,7 @@ jobs:
         working-directory: packages/mesh
         run: |
           set -euo pipefail
+          cp ../../qa-harness/packages/mesh/cmd/mesh-host/android_pairing_test.go cmd/mesh-host/
           go test -c -mod=mod -tags meshcheck,ts_omit_logtail -o "$RUNNER_TEMP/phone-fixture" ./cmd/mesh-host
           python3 - <<'PY'
           from pathlib import Path
@@ -103,6 +111,12 @@ jobs:
       github.ref == 'refs/heads/meshdesk' &&
       (needs.fixture.result == 'success' || inputs.fixture_run != '')
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [embedded, system]
+    env:
+      T3_PAIR_MODE: ${{ matrix.mode }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -150,4 +164,7 @@ jobs:
           mkdir -p "$T3_PAIR_DIR/runtime" "$T3_PAIR_DIR/home"
           tar xzf linux/t3-*-linux-x64.tar.gz -C "$T3_PAIR_DIR/runtime" --strip-components 1
           chmod +x "$T3_PAIR_DIR/phone-fixture"
-          python3 scripts/verify-233-pairing.py client/app-release.apk
+          python3 scripts/verify-233-pairing.py client/app-release.apk | tee "$RUNNER_TEMP/pairing.log"
+          if [ "$T3_PAIR_MODE" = system ]; then
+            grep -F "Using the existing host's LocalAPI" "$RUNNER_TEMP/pairing.log"
+          fi
