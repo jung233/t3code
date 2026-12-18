@@ -29,8 +29,16 @@ def tap(node):
 
 
 def screen():
-    adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml")
-    return list(ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/ui.xml")).iter("node"))
+    for _ in range(5):
+        adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml")
+        nodes = list(ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/ui.xml")).iter("node"))
+        if not any("Pixel Launcher isn't responding" in text_of(n) for n in nodes):
+            return nodes
+        close = next((n for n in nodes if text_of(n) == "Close app"), None)
+        if close is not None:
+            tap(close)
+        time.sleep(1)
+    raise RuntimeError("Launcher dialog over the test app")
 
 
 def expose_arm64_libraries(apk):
@@ -79,15 +87,17 @@ def pair_on_private_network(directory, nodes):
             raise RuntimeError("Missing pairing confirmation button")
         tap(max(actions, key=lambda n: int(re.findall(r"\d+", n.get("bounds"))[0])))
 
-    for index, value in enumerate([host, token]):
-        inputs = [n for n in screen() if n.get("class") == "android.widget.EditText"]
-        if len(inputs) < 2:
-            adb("shell", "input", "swipe", "520", "1850", "520", "880", "350")
+    for field, value in [("Address", host), ("Code", token)]:
+        for _ in range(4):
+            fields = [n for n in screen() if text_of(n) == field and n.get("package") == APP]
+            if fields:
+                break
+            adb("shell", "input", "swipe", "520", "1760", "520", "1010", "350")
             time.sleep(1)
-            inputs = [n for n in screen() if n.get("class") == "android.widget.EditText"]
-        if len(inputs) != 2:
-            raise RuntimeError("Pairing form fields missing")
-        tap(inputs[index])
+        if not fields:
+            raise RuntimeError("Missing Android field " + field)
+        print("Pairing fixture", field, [(n.get("class"), n.get("bounds")) for n in fields], flush=True)
+        tap(max(fields, key=lambda n: (n.get("class") == "android.widget.EditText", int(re.findall(r"\d+", n.get("bounds"))[0]))))
         time.sleep(1)
         adb("shell", "input", "text", value)
         time.sleep(1)
@@ -128,6 +138,9 @@ def pair_on_private_network(directory, nodes):
 
 def verify():
     print("Supported ABIs", adb("shell", "getprop", "ro.product.cpu.abilist"), flush=True)
+    if os.getenv("T3_PAIR_DIR"):
+        adb("shell", "wm", "density", "330")
+        adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     print(adb("install", "-r", sys.argv[1], timeout=120), flush=True)
     expose_arm64_libraries(sys.argv[1])
     activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
