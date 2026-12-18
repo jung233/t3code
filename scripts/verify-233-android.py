@@ -3,8 +3,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
 
 if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Run on a disposable GitHub-hosted Android emulator.")
@@ -30,9 +33,36 @@ def screen():
     return list(ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/ui.xml")).iter("node"))
 
 
+def expose_arm64_libraries(apk):
+    # On translated AVDs SoLoader looks under lib/x86_64 in the archive.
+    # Put the signed archive's own arm64 libraries in Android's native library directory.
+    if adb("shell", "getprop", "ro.kernel.qemu") != "1" or adb("shell", "getprop", "ro.product.cpu.abi") != "x86_64":
+        return
+    print(adb("root"))
+    adb("wait-for-device")
+    installed = adb("shell", "pm", "path", APP).removeprefix("package:")
+    if not re.fullmatch(r"/data/app/[\w=~/-]+/com\.t3tools\.t3code-[\w=~-]+/base\.apk", installed):
+        raise RuntimeError("Unexpected emulator APK location " + installed)
+    native = installed.removesuffix("/base.apk") + "/lib/arm64"
+    adb("shell", "mkdir", "-p", native)
+    with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(apk) as archive:
+        for name in archive.namelist():
+            if re.fullmatch(r"lib/arm64-v8a/[\w.+-]+\.so", name):
+                Path(directory, Path(name).name).write_bytes(archive.read(name))
+        for library in ["libreactnative.so", "libgojni.so"]:
+            if not Path(directory, library).is_file():
+                raise RuntimeError("Missing library " + library)
+        print(adb("push", directory + "/.", native + "/", timeout=120))
+    adb("shell", "restorecon", "-R", native)
+    adb("unroot")
+    adb("wait-for-device")
+    print("Staged original ARM64 libraries for the translated emulator", flush=True)
+
+
 def verify():
     print("Supported ABIs", adb("shell", "getprop", "ro.product.cpu.abilist"), flush=True)
     print(adb("install", "-r", sys.argv[1], timeout=120), flush=True)
+    expose_arm64_libraries(sys.argv[1])
     activity = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.MAIN",
                    "-c", "android.intent.category.LAUNCHER", APP).splitlines()[-1]
     if not activity.startswith(APP + "/"):
