@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess as sp
 import tempfile
+from versioning import RELEASE, feed_files
 
 def run(*cmd, data=None, env=None):
     return sp.check_output(cmd, input=data, env=env).decode().strip()
@@ -48,9 +49,11 @@ def publish():
     version = os.environ["VERSION"]
     source, upstream = os.environ["SOURCE"], os.environ["UPSTREAM"]
     track, code = os.environ["TRACK"], int(os.environ["CODE"])
-    assert re.fullmatch(r"\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch", version)
+    parts = RELEASE.fullmatch("v" + version)
+    assert parts
+    branch_commit = os.environ["BRANCH_COMMIT"]
     assert track == ("nightly" if "-nightly." in version else "latest")
-    assert all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (source, upstream))
+    assert all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (source, upstream, branch_commit))
     tag = "v" + version
     repo = "jung233/t3code"
     assert os.environ["GITHUB_REPOSITORY"] == repo
@@ -74,7 +77,10 @@ def publish():
                        "sha256": digest(apk).hexdigest()})
     server = encoded({"version": version, "t3code": {"databaseMigration": migration}})
     files = {track + ".yml": desktop, "android-" + track + ".json": android,
-             "server-" + track + ".json": server}
+             "server-" + track + ".json": server,
+             "branch-state.json": encoded({"version": version, "versionCode": code,
+                 "officialVersion": parts["official"][1:], "branchVersion": parts["revision"],
+                 "branchCommit": branch_commit, "upstreamCommit": upstream, "source": source})}
     for name, content in files.items():
         (folder / name).write_bytes(content)
     hashes = {p.name: digest(p).hexdigest() for p in sorted(folder.iterdir())}
@@ -96,7 +102,9 @@ def publish():
         "Use Embedded Tailscale on Android to scan the pairing link.\n\n"
         "Updates come from jung233/t3code. The Windows installer is unsigned. "
         "SHA256SUMS covers the installers, Linux x64 runtime and update metadata.\n\n"
-        f"Upstream [v{version.removesuffix('-raymond-branch')}](https://github.com/pingdotgg/t3code/commit/{upstream})"
+        f"Official [{parts['official']}](https://github.com/pingdotgg/t3code/commit/{upstream}) · "
+        f"[raymond-branch {parts['revision']}](https://github.com/jung233/t3code/commit/{branch_commit}) · "
+        f"[The difference](https://github.com/jung233/t3code/blob/{source}/README.md#the-difference)"
     )
     if not existing:
         run("gh", "release", "create", tag, "--verify-tag", "--target", source, "--draft",
@@ -112,8 +120,7 @@ def publish():
     if release["isDraft"]:
         run("gh", "release", "edit", tag, "--draft=false",
             "--latest=" + ("true" if track == "latest" else "false"))
-    files["versions/" + version + ".json"] = server
-    update_feed(files, version)
+    update_feed(feed_files(track, files, version), version)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(f"Published [{tag}]({release['url']}) and {track} update metadata.", file=summary)
 

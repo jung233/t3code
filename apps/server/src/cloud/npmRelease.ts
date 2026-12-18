@@ -10,7 +10,7 @@ import { HttpClient } from "effect/http";
 
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
 const manifest = Schema.decodeUnknownEffect(Schema.Struct({
-  version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch$/)),
+  version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch(?:-\d+\.\d+)?$/)),
   t3code: Schema.Struct({ databaseMigration: Schema.Int }),
 }));
 
@@ -25,7 +25,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     timeToLive: Duration.minutes(1),
     lookup: (spec: string) => Effect.gen(function* () {
       const track = spec === "latest" || spec === "nightly";
-      if (!track && !spec.endsWith("-raymond-branch")) return null;
+      if (!track && !/-raymond-branch(?:-\d+\.\d+)?$/.test(spec)) return null;
       const url = "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/" +
         (track ? "server-" + spec : "versions/" + encodeURIComponent(spec)) + ".json";
       const response = yield* http.get(url);

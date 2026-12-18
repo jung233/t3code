@@ -500,7 +500,8 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const branchBuild = environment.appVersion.endsWith("-raymond-branch");
+  const branchVersion = /^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch-\d+\.\d+$/;
+  const branchBuild = branchVersion.test(environment.appVersion) || environment.appVersion.endsWith("-raymond-branch");
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
     (feed) => feed.provider === "github" && feed.owner === "jung233" && feed.repo === "t3code",
@@ -551,7 +552,7 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
-        if (branchBuild && !version.endsWith("-raymond-branch")) return false;
+        if (branchBuild && !branchVersion.test(version)) return false;
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.

@@ -18,7 +18,7 @@ class BranchFileProvider : FileProvider()
 
 @Suppress("DEPRECATION")
 internal object BranchUpdater {
-  private val versionPattern = Regex("""\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch""")
+  private val versionPattern = Regex("""\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch-\d+\.\d+""")
   private const val releases = "https://github.com/jung233/t3code/releases/download"
   private const val feeds = "https://raw.githubusercontent.com/jung233/t3code/raymond-updates"
   private const val limit = 512L * 1024 * 1024

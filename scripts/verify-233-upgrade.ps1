@@ -42,6 +42,6 @@ foreach ($name in @("server.asar","app.asar","wsl-runtime.tar.gz","wsl-runtime.t
 }
 $hostPath = Join-Path $root "resources\mesh-host.exe"
 $feed = Get-Content -LiteralPath (Join-Path $root "resources\app-update.yml") -Raw
-if (!$feed.Contains("https://raw.githubusercontent.com/jung233/t3code/raymond-updates/") -or !$feed.Contains("provider: generic")) { throw "Unexpected update feed" }
+if (!$feed.Contains("https://raw.githubusercontent.com/jung233/t3code/raymond-updates/desktop/") -or !$feed.Contains("provider: generic")) { throw "Unexpected update feed" }
 if ((Get-FileHash $hostPath).Hash -ne (Get-FileHash "mesh-windows/mesh-host.exe").Hash) { throw "Network binary mismatch" }
 Write-Host "Upgrade preserved the SQLite and settings fixtures and installed the embedded host and WSL runtime."

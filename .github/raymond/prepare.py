@@ -1,5 +1,4 @@
 """Resolve a release and apply the fork's changes to its exact upstream tag."""
-import datetime as dt
 import hashlib
 import json
 import os
@@ -9,11 +8,10 @@ import subprocess as sp
 import tempfile
 
 from publish import update_feed
+from versioning import RELEASE, feed_files, plan, product_path
 
 repo = "jung233/t3code"
 upstream = "pingdotgg/t3code"
-start = "2026-12-18T01:50:19Z"
-tag_pattern = re.compile(r"v\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?")
 
 def read(*cmd):
     return sp.check_output(cmd, text=True).strip()
@@ -35,22 +33,30 @@ def reconcile_feeds(releases):
     newest = {}
     for release in sorted(releases, key=lambda r: r["published_at"] or ""):
         tag = release["tag_name"]
-        if tag.endswith("-raymond-branch") and tag_pattern.fullmatch(tag.removesuffix("-raymond-branch")):
+        if RELEASE.fullmatch(tag):
             newest["nightly" if "-nightly." in tag else "latest"] = release
     if not newest:
-        return
+        return None
     indexed = set()
+    state = None
+    last = max(newest.values(), key=lambda r: r["published_at"])["tag_name"]
     branch = "refs/heads/raymond-updates"
     if git("ls-remote", "--heads", "origin", branch):
         git("fetch", "--depth=1", "--no-tags", "origin", branch)
         indexed.update(git("ls-tree", "-r", "--name-only", "FETCH_HEAD").splitlines())
+        if "branch-state.json" in indexed:
+            state = json.loads(git("show", "FETCH_HEAD:branch-state.json"))
     for track, release in newest.items():
         tag = release["tag_name"]
         version = tag[1:]
         marker = f"versions/{version}.json"
         names = [track + ".yml", "android-" + track + ".json", "server-" + track + ".json"]
-        if indexed.issuperset([marker, *names]):
+        if indexed.issuperset([marker, *names, "desktop/" + names[0]]) and (
+            tag != last or (state and state["version"] == version)
+        ):
             continue
+        if tag == last:
+            names.append("branch-state.json")
         assets = {a["name"]: a for a in release["assets"]}
         files = {}
         with tempfile.TemporaryDirectory() as folder:
@@ -70,35 +76,51 @@ def reconcile_feeds(releases):
         apk = assets[f"T3-Code-{version}-android-arm64-v8a.apk"]
         if apk["digest"] != "sha256:" + json.loads(files[names[1]])["sha256"]:
             raise RuntimeError("Unexpected Android digest")
-        files[marker] = files[names[2]]
-        update_feed(files, version)
+        if tag == last:
+            state = json.loads(files["branch-state.json"])
+        update_feed(feed_files(track, files, version), version)
         print("Restored release indexes for", version)
+    if not state or not re.fullmatch("[a-f0-9]{40}", state["branchCommit"]):
+        raise RuntimeError("Review the branch release state")
+    return state
+
+def history():
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        git("fetch", "--unshallow", "--no-tags", "origin", "meshdesk")
+
+def changed_since(previous):
+    if git("rev-parse", "HEAD") == previous:
+        return False
+    history()
+    git("merge-base", "--is-ancestor", previous, "HEAD")
+    for commit in git("rev-list", "--first-parent", previous + "..HEAD").splitlines():
+        parents = git("show", "-s", "--format=%P", commit).split()
+        if len(parents) == 2 and git("show", "-s", "--format=%s", commit) == f"chore(sync): merge {upstream}@{parents[1]}":
+            continue
+        paths = git("diff", "--name-only", "-z", parents[0], commit).split("\0")
+        if any(product_path(path) for path in paths):
+            return True
+    return False
 
 def next_release():
     releases = api(f"{upstream}/releases?per_page=100")
     local = {r["tag_name"]: r for r in api(f"{repo}/releases?per_page=100") if not r["draft"]}
-    reconcile_feeds(local.values())
-    candidates = sorted((r for r in releases if not r["draft"] and
-                         r["published_at"] and r["published_at"] >= start and
-                         tag_pattern.fullmatch(r["tag_name"])), key=lambda r: (r["published_at"], r["id"]))
-    for r in candidates:
-        if r["tag_name"] + "-raymond-branch" not in local:
-            return r
-    return None
+    state = reconcile_feeds(local.values())
+    changed = changed_since(state["branchCommit"]) if state else False
+    return plan(releases, local, state, changed)
 
-def build_source(release):
+def build_source(release, branch_tag):
     # The merge base separates the fork changes from commits newer than the release.
     tag = release["tag_name"]
     git("sparse-checkout", "disable")
-    if git("rev-parse", "--is-shallow-repository") == "true":
-        git("fetch", "--unshallow", "--no-tags", "origin", "meshdesk")
+    history()
     git("fetch", "--no-tags", f"https://github.com/{upstream}.git",
         "refs/heads/main:refs/remotes/official/main", f"refs/tags/{tag}:refs/remotes/official/release")
     source = git("rev-parse", "HEAD")
     base = git("merge-base", "HEAD", "refs/remotes/official/main")
     target = git("rev-parse", "refs/remotes/official/release^{commit}")
     print(f"Branch {source}, base {base}, official {target}", flush=True)
-    output(upstream=target)
+    output(upstream=target, branch_commit=source)
     patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, source,
                              "--", ".", ":(exclude).github/workflows", ":(exclude).github/raymond"])
     git("switch", "--detach", target)
@@ -106,29 +128,27 @@ def build_source(release):
     git("restore", "--source=" + source, "--staged", "--worktree", "--", ".github/workflows", ".github/raymond")
     sp.run(["python3", ".github/raymond/privacy.py"], check=True)
     tree = git("write-tree")
-    previous = git("ls-remote", "--heads", "origin", "refs/heads/raymond-builds")
-    parents = ["-p", target]
-    if previous:
-        prev = previous.split()[0]
-        git("fetch", "--no-tags", "origin", "refs/heads/raymond-builds")
-        if git("rev-parse", prev + "^{tree}") == tree:
-            return prev
-        parents.extend(["-p", prev])
-    build = git("commit-tree", tree, *parents, "-m", f"release: {tag}-raymond-branch from {source}")
-    git("push", "origin", build + ":refs/heads/raymond-builds")
+    existing = git("ls-remote", "--tags", "origin", "refs/tags/" + branch_tag)
+    if existing:
+        build = existing.split()[0]
+        git("fetch", "--no-tags", "origin", "refs/tags/" + branch_tag)
+        if git("rev-parse", build + "^{tree}") != tree:
+            raise RuntimeError("Review the existing draft before changing its source")
+    else:
+        build = git("commit-tree", tree, "-p", target, "-p", source, "-m", f"release: {branch_tag} from {source}")
+    ref = "refs/tags/raymond-ci-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+    git("push", "origin", build + ":" + ref)
     return build
 
 if __name__ == "__main__":
     git("config", "user.name", "github-actions[bot]")
     git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-    release = next_release()
-    if release:
-        version = release["tag_name"][1:] + "-raymond-branch"
+    selected = next_release()
+    if selected:
+        release, tag, code = selected
+        version = tag[1:]
         channel = "nightly" if "-nightly." in version else "latest"
-        published = dt.datetime.fromisoformat(release["published_at"].replace("Z", "+00:00"))
-        code = int(published.timestamp()) - 1577836800
-        assert 3 <= code <= 2100000000
-        source = build_source(release)
+        source = build_source(release, tag)
         output(version=version, channel=channel, code=code, source=source)
         print("Preparing", version, "at", source)
     else:

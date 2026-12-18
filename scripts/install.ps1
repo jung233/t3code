@@ -148,9 +148,9 @@ $channel = if ($env:T3CODE_CHANNEL) { $env:T3CODE_CHANNEL } else { "stable" }
 $version = $env:T3CODE_VERSION
 if (-not $version) {
   $tagPattern = switch ($channel) {
-    "stable" { '^v\d+\.\d+\.\d+-raymond-branch$' }
-    "nightly" { '^v\d+\.\d+\.\d+-nightly\.\d+\.\d+-raymond-branch$' }
-    "preview" { '^v\d+\.\d+\.\d+-preview\.\d+\.\d+-raymond-branch$' }
+    "stable" { '^v\d+\.\d+\.\d+-raymond-branch-\d+\.\d+$' }
+    "nightly" { '^v\d+\.\d+\.\d+-nightly\.\d+\.\d+-raymond-branch-\d+\.\d+$' }
+    "preview" { '^v\d+\.\d+\.\d+-preview\.\d+\.\d+-raymond-branch-\d+\.\d+$' }
     default { Fail "T3CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {

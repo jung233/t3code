@@ -126,6 +126,9 @@ try {
       }
       await page.evaluate(() =>
         (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.checkForUpdate());
+      const offered = before.currentVersion.endsWith("-raymond-branch")
+        ? updateTarget.replace(/-raymond-branch-\d+\.\d+$/, "-raymond-branch")
+        : updateTarget;
       let asked = false;
       const deadline = Date.now() + 6 * 60_000;
       for (;;) {
@@ -133,10 +136,10 @@ try {
         if (state.status === "error" || state.status === "disabled" || Date.now() >= deadline) {
           throw new Error(state.status + " " + (state.message ?? "Update unavailable"));
         }
-        if (state.availableVersion && state.availableVersion !== updateTarget) {
+        if (state.availableVersion && state.availableVersion !== offered) {
           throw new Error("Unexpected update " + state.availableVersion);
         }
-        if (state.status === "downloaded" && state.downloadedVersion === updateTarget) break;
+        if (state.status === "downloaded" && state.downloadedVersion === offered) break;
         if (state.status === "available" && !asked) {
           asked = true;
           step = "downloading the fork release in electron-updater";
@@ -149,7 +152,7 @@ try {
       step = "installing the downloaded update";
       const exited = new Promise<void>((resolve) => child?.once("exit", () => resolve()));
       const install = page.evaluate((version) =>
-        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.installUpdate(version), updateTarget);
+        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.installUpdate(version), offered);
       const closed = install.then((result) => {
         if (!result.accepted) throw new Error(result.state.message ?? "Update declined");
         return exited;
