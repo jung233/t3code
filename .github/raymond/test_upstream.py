@@ -1,0 +1,114 @@
+"""Exercise release preparation against temporary official and fork Git repositories."""
+from contextlib import chdir
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import prepare
+import upstream
+from upstream import git
+
+TAG = "v0.1.17-nightly.20261218.6418"
+BRANCH_TAG = TAG + "-raymond-branch-0.1"
+
+
+class ReleaseSource(unittest.TestCase):
+    def commit(self, files):
+        for name, content in files.items():
+            path = Path(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        git("add", ".")
+        git("commit", "-qm", "Fixture changes")
+        return git("rev-parse", "HEAD")
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.official = root / "official.git"
+        self.fork = root / "fork.git"
+        self.output = root / "outputs"
+        self.enterContext(patch.dict(os.environ, {
+            "GITHUB_OUTPUT": str(self.output), "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+        }))
+        self.enterContext(patch.object(upstream, "URL", str(self.official)))
+        self.privacy = self.enterContext(patch.object(upstream, "check_privacy"))
+        self.enterContext(chdir(root))
+        git("init", "--bare", "-q", str(self.official))
+        git("init", "--bare", "-q", str(self.fork))
+        git("init", "-q", "-b", "main", "work")
+        self.enterContext(chdir(root / "work"))
+        git("config", "user.name", "Release test")
+        git("config", "user.email", "test@example.invalid")
+        git("remote", "add", "origin", str(self.fork))
+        self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base"})
+        git("switch", "-qc", "meshdesk")
+        self.before = self.commit({"feature.txt": "fork", ".github/workflows/ci.yml": "fork",
+                                   ".github/raymond/version.txt": "fork"})
+        git("push", "-q", "origin", "meshdesk")
+        git("switch", "-q", "main")
+        self.target = self.commit({"official.txt": "released", ".github/workflows/ci.yml": "upstream"})
+        git("tag", "-a", TAG, "-m", "Official release")
+        self.later = self.commit({"official.txt": "after the release"})
+        git("push", "-q", str(self.official), "main", "refs/tags/" + TAG)
+        git("switch", "-q", "meshdesk")
+
+    def build(self):
+        source = prepare.build_source({"tag_name": TAG, "target_commitish": self.target}, BRANCH_TAG)
+        fields = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        self.assertEqual(fields["upstream"], self.target)
+        branch = fields["branch_commit"]
+        self.assertEqual(branch, git("ls-remote", "origin", upstream.BRANCH).split()[0])
+        upstream.verify_publication(TAG, source, self.target, branch)
+        self.assertEqual(git("show", source + ":official.txt"), "released")
+        self.assertEqual(git("show", source + ":feature.txt"), "fork")
+        self.assertEqual(git("show", source + ":.github/workflows/ci.yml"), "fork")
+        return source, branch
+
+    def test_release_between_syncs_merges_exact_tag_once(self):
+        _, merged = self.build()
+        self.assertEqual(git("show", "-s", "--format=%P", merged), self.before + " " + self.target)
+        self.assertFalse(upstream.is_ancestor(self.later, merged))
+        self.assertEqual(upstream.ensure_merged(self.target), merged)
+        self.assertFalse(prepare.changed_since(self.before))
+        self.assertEqual(self.privacy.call_count, 2)
+
+    def test_synced_branch_ahead_of_tag_keeps_later_code_out_of_installer(self):
+        merged = upstream.ensure_merged(self.later)
+        _, branch = self.build()
+        self.assertEqual(branch, merged)
+        self.assertEqual(git("show", branch + ":official.txt"), "after the release")
+
+    def test_conflict_preserves_remote_branch(self):
+        conflicting = self.commit({"official.txt": "customization"})
+        git("push", "-q", "origin", "meshdesk")
+        with self.assertRaisesRegex(RuntimeError, "official.txt"):
+            upstream.ensure_merged(self.target)
+        self.assertEqual(git("ls-remote", "origin", upstream.BRANCH).split()[0], conflicting)
+
+    def test_release_parent_alone_cannot_substitute_for_branch_merge(self):
+        source = git("commit-tree", "HEAD^{tree}", "-p", self.target, "-p", self.before, "-m", "stale")
+        with self.assertRaisesRegex(RuntimeError, "merged branch"):
+            upstream.verify_publication(TAG, source, self.target, self.before)
+
+    def test_moved_tag_blocks_publication(self):
+        source, branch = self.build()
+        git("--git-dir=" + str(self.official), "update-ref", "refs/tags/" + TAG, self.later)
+        with self.assertRaisesRegex(RuntimeError, "changed during the build"):
+            upstream.verify_publication(TAG, source, self.target, branch)
+
+    def test_release_with_wrong_target_stops_before_merge(self):
+        with self.assertRaisesRegex(RuntimeError, "different commits"):
+            prepare.build_source({"tag_name": TAG, "target_commitish": self.later}, BRANCH_TAG)
+        self.assertEqual(git("ls-remote", "origin", upstream.BRANCH).split()[0], self.before)
+
+    def test_remote_rewrite_blocks_publication(self):
+        source, branch = self.build()
+        git("--git-dir=" + str(self.fork), "update-ref", upstream.BRANCH, self.before)
+        with self.assertRaisesRegex(RuntimeError, "Remote meshdesk"):
+            upstream.verify_publication(TAG, source, self.target, branch)
+
+
+if __name__ == "__main__":
+    unittest.main()

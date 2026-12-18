@@ -5,7 +5,12 @@ import type {
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import {
+  cliReleaseChannelOf,
+  compareT3Versions,
+  t3UpdateTargetForHost,
+} from "@t3tools/shared/cliRelease";
+import { parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-react";
 
@@ -59,14 +64,13 @@ export function resolveVersionMismatch(
 
   const clientCore = versionCore(normalizedClientVersion);
   const serverCore = versionCore(normalizedServerVersion);
-  const compareNightlyBuilds =
-    parseSemver(normalizedClientVersion)?.prerelease[0] === "nightly" &&
-    parseSemver(normalizedServerVersion)?.prerelease[0] === "nightly";
+  const sameChannel =
+    cliReleaseChannelOf(normalizedClientVersion) === cliReleaseChannelOf(normalizedServerVersion);
   const serverIsBehind =
     parseSemver(clientCore) && parseSemver(serverCore)
-      ? compareSemverVersions(
-          compareNightlyBuilds ? normalizedServerVersion : serverCore,
-          compareNightlyBuilds ? normalizedClientVersion : clientCore,
+      ? compareT3Versions(
+          sameChannel ? normalizedServerVersion : serverCore,
+          sameChannel ? normalizedClientVersion : clientCore,
         ) < 0
       : normalizedServerVersion !== normalizedClientVersion;
   if (!serverIsBehind) {
@@ -74,7 +78,7 @@ export function resolveVersionMismatch(
   }
 
   return {
-    clientVersion: normalizedClientVersion,
+    clientVersion: t3UpdateTargetForHost(normalizedServerVersion, normalizedClientVersion),
     serverVersion: normalizedServerVersion,
     hint: resolve(
       msg("Version mismatch. Try syncing the client and server to the same T3 Code version."),

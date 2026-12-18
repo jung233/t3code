@@ -26,6 +26,8 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import { approveMeshRoute, MeshNetworkPanel } from "./MeshNetwork";
+import { tunnelProgressText, type TunnelProgress } from "@t3tools/client-runtime/connection";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -102,6 +104,7 @@ function PairingForm({
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [tunnel, setTunnel] = useState<TunnelProgress | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
@@ -205,7 +208,20 @@ function PairingForm({
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
+    setTunnel(null);
     onChangeConnectionPairingUrl(pairingUrl);
+    try {
+      if (!(await approveMeshRoute(pairingUrl, setTunnel, () => mountedRef.current))) {
+        if (mountedRef.current) setIsSubmitting(false);
+        return;
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setIsSubmitting(false);
+      setSubmitError(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    if (!mountedRef.current) return;
     const outcome = await onConnectPress(pairingUrl, routeFor);
     if (!mountedRef.current) return;
     setIsSubmitting(false);
@@ -275,6 +291,7 @@ function PairingForm({
       >
         <View collapsable={false} className="gap-6.5">
           {signInFirst ? signIn : null}
+          <MeshNetworkPanel />
           <PairingScanCard
             compact={signInFirst}
             cameraActive={cameraActive}
@@ -319,7 +336,7 @@ function PairingForm({
                 pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
               )}
             >
-              {pairingConnectionError ??
+              {(isSubmitting && tunnel ? tunnelProgressText(tunnel, m) : pairingConnectionError) ??
                 (linked
                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}

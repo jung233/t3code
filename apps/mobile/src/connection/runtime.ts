@@ -17,6 +17,7 @@ import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
+import { probeMeshTunnel } from "./mesh-tunnel";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -59,6 +60,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      tunnelProbe: probeMeshTunnel,
       ...serverConfigOptions,
       // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
       // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),

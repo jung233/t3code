@@ -1,4 +1,5 @@
 import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import { compareT3Versions } from "@t3tools/shared/t3Version";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
@@ -207,6 +208,10 @@ function decodeServiceUpdate(value: unknown): ServiceUpdateRecord | undefined {
 }
 
 export function compareExactServiceVersions(left: string, right: string): number {
+  return compareT3Versions(left, right, compareExactSemver);
+}
+
+function compareExactSemver(left: string, right: string): number {
   const parse = (version: string) => {
     const withoutBuild = version.split("+", 1)[0] ?? version;
     const separator = withoutBuild.indexOf("-");

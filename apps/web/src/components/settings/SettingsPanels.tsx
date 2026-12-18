@@ -529,6 +529,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
+    ...(settings.notificationsWakeDisplay !== DEFAULT_UNIFIED_SETTINGS.notificationsWakeDisplay
+      ? [gt`Allow notifications to wake the display`]
+      : []),
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
@@ -726,6 +729,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      notificationsWakeDisplay: DEFAULT_UNIFIED_SETTINGS.notificationsWakeDisplay,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -879,6 +883,19 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
+        {typeof window !== "undefined" && window.desktopBridge?.getClientPlatform?.() === "win32" ? (
+          <SettingsRow
+            {...setting("notifications-wake-display")}
+            description={gt`When off, T3 Code holds thread alerts and sounds while the display sleeps. Unread alerts appear when the display turns on.`}
+            control={
+              <Switch
+                checked={settings.notificationsWakeDisplay}
+                onCheckedChange={(checked) => updateSettings({ notificationsWakeDisplay: checked })}
+                aria-label={gt`Allow notifications to wake the display`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...setting("in-app-notifications")}
           description={

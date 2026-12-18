@@ -77,7 +77,9 @@ function sameConnection(
   left: EnvironmentConnectionPresentation,
   right: EnvironmentConnectionPresentation,
 ): boolean {
-  return left.phase === right.phase && left.error === right.error && left.traceId === right.traceId;
+  return left.phase === right.phase && left.tunnel === right.tunnel &&
+    left.error === right.error && left.traceId === right.traceId &&
+    left.awaitingApproval === right.awaitingApproval;
 }
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
@@ -247,6 +249,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
 }
 
 export interface EnvironmentConnectionSummary {
+  readonly tunnel?: EnvironmentConnectionPresentation["tunnel"];
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly displayUrl: string;
@@ -277,6 +280,7 @@ export function projectEnvironmentConnectionSummary(
     isEnabled: environment.entry.enabled,
     isPinned: environment.entry.pinned === true,
     connectionState: environment.connection.phase,
+    ...(environment.connection.tunnel ? { tunnel: environment.connection.tunnel } : {}),
     connectionError: environment.connection.error,
     ...(environment.connection.i18nError === undefined
       ? {}
@@ -347,6 +351,7 @@ export function createEnvironmentSummaryAtoms(input: {
         previous.isEnabled === next.isEnabled &&
         previous.isPinned === next.isPinned &&
         previous.connectionState === next.connectionState &&
+        previous.tunnel === next.tunnel &&
         previous.connectionError === next.connectionError &&
         previous.connectionErrorTraceId === next.connectionErrorTraceId &&
         previous.isExpectedOffline === next.isExpectedOffline

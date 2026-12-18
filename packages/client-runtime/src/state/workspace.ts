@@ -5,6 +5,7 @@ import { mSource, msg, part, plural, type M } from "gt-i18n";
 import type { NetworkStatus } from "../connection/model.ts";
 import {
   connectionErrorText,
+  tunnelProgressText,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
 } from "../connection/presentation.ts";
@@ -212,11 +213,17 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
       : resolve(msg("Loading threads..."));
   }
   if (state.connectingEnvironments.length === 1) {
+    const tunnel = state.connectingEnvironments[0]!.tunnel;
+    if (tunnel) return tunnelProgressText(tunnel, resolve);
     return resolve(
       msg`Reconnecting to ${{ environment: state.connectingEnvironments[0]!.environmentLabel }}`,
     );
   }
   if (state.connectingEnvironments.length > 1) {
+    const tunnel = state.connectingEnvironments[0]!.tunnel;
+    if (tunnel && state.connectingEnvironments.every((environment) => environment.tunnel === tunnel)) {
+      return tunnelProgressText(tunnel, resolve);
+    }
     return resolve(
       msg`${plural(
         { count: state.connectingEnvironments.length },
@@ -266,7 +273,8 @@ export function workspaceConnectionStatusPresentation(
     label: workspaceConnectionStatusLabel(state, resolve),
     showsProgress:
       state.networkStatus !== "offline" &&
-      (state.hasReadyEnvironment || state.connectionError === null) &&
+      (state.hasReadyEnvironment || state.connectionError === null ||
+        state.connectingEnvironments.some((environment) => environment.tunnel)) &&
       (state.connectingEnvironments.length > 0 || state.hasPendingShellSnapshot),
     syncing: false,
   };
