@@ -112,6 +112,33 @@ try {
     step = "opening the thread";
     await thread.click();
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (process.env.T3CODE_VERIFY_EMBEDDED === "1" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
+      step = "checking private network startup, sign-in and shutdown";
+      await page.evaluate(async () => {
+        type Bridge = {
+          meshCommand: (command: { action: "status" | "enable" | "disable" }) =>
+            Promise<{ phase: string; enabled: boolean; loginUrl?: string; error?: string }>;
+        };
+        const bridge = (window as unknown as { desktopBridge: Bridge }).desktopBridge;
+        const initial = await bridge.meshCommand({ action: "status" });
+        if (initial.enabled || initial.phase !== "off") throw new Error("Expected embedded Tailscale to start disabled, got " + initial.phase);
+        try {
+          let state = await bridge.meshCommand({ action: "enable" });
+          for (let i = 0; i < 60 && state.phase === "starting"; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            state = await bridge.meshCommand({ action: "status" });
+          }
+          if (!state.enabled || state.phase !== "login" || !state.loginUrl ||
+              new URL(state.loginUrl).origin !== "https://login.tailscale.com") {
+            throw new Error("Embedded sign-in state " + state.phase + " " + (state.error ?? ""));
+          }
+        } finally {
+          const stopped = await bridge.meshCommand({ action: "disable" });
+          if (stopped.enabled || stopped.phase !== "off") throw new Error("Network shutdown failed");
+        }
+      });
+      console.log("Packaged desktop bridge, opt-in, sign-in prompt and shutdown verified.");
+    }
   } catch (error) {
     try {
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
