@@ -8,7 +8,8 @@ import {
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 
@@ -66,7 +67,10 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     attachment: localAttachment,
   });
   const [nativeOpen, setNativeOpen] = useState(false);
-  const nativeKind = nativeViewerKind(document.kind);
+  const documentType = Platform.OS === "android" ? systemDocumentMimeType(params.name) : null;
+  const nativeKind = documentType
+    ? documentType === "application/pdf" ? "pdf" : "document"
+    : nativeViewerKind(document.kind);
   const [nativeViewer, setNativeViewer] = useState<"pending" | "open" | "unavailable" | null>(
     nativeKind ? "pending" : null,
   );
@@ -84,7 +88,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   // Mint a fresh URL: cached URLs may expire in the background before Quick Look or ACTION_VIEW opens.
   const nativeSource = ((): FilePreviewSource | null => {
     const kind = nativeKind ?? "document";
-    const base = { kind, name: params.name, mimeType: params.mimeType };
+    const base = { kind, name: params.name, mimeType: documentType ?? params.mimeType } as const;
     if (localAttachment) return { ...base, attachment: localAttachment };
     if (environmentId) return { ...base, environmentId, resource };
     return uri ? { ...base, uri } : null;

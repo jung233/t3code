@@ -47,6 +47,13 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
+### Open links and documents
+
+- **Web links.** Open links from chat in the system browser on Windows and Android. Windows also honors the integrated browser preference.
+- **Windows documents.** Open Word, Excel, PowerPoint, PDF, WPS and OpenDocument files in their associated apps from chat, the file tree, search and terminal links. Shift-click a document in chat or choose **Open preview** to view it in T3 Code.
+- **Remote files and attachments.** Open a local copy on the viewing device. Use **Save As** to keep edits to a downloaded copy.
+- **Android documents.** Tap an attachment or a workspace document to use the phone’s viewer. PDFs fall back to the built-in reader when a viewer is unavailable.
+
 ### Privacy and updates
 
 - **Local diagnostics.** Product analytics, device identification, relay trace uploads, mobile crash reporting and automatic agent feedback are disabled. The app also skips the GitHub star prompt and message counter.

@@ -42,7 +42,6 @@ import type {
   ResponseContextRecord,
   ChatAttachment as ContractChatAttachment,
   ChatFileAttachment,
-  EnvironmentId,
   ModelSelection,
   ProjectId,
   PreviewAnnotationPayload,
@@ -56,6 +55,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  EnvironmentId,
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -93,6 +93,7 @@ import {
   resolveLocalFilePath,
 } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
@@ -984,6 +985,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const openComposerFile = (fileId: string) => {
+    const file = composerFiles.find((entry) => entry.id === fileId);
+    const bridge = window.desktopBridge;
+    if (file && bridge?.openDocument && systemDocumentMimeType(file.name)) {
+      const hostId = readHostEnvironmentId();
+      const path = file.file ? resolveLocalFilePath(file.file, bridge.getPathForFile) : null;
+      if (hostId && path && systemDocumentMimeType(path)) {
+        void bridge.openDocument({ kind: "local", environmentId: EnvironmentId.make(hostId), path })
+          .then((opened) => {
+            if (!opened) setPreviewFileId(fileId);
+          }, () => setPreviewFileId(fileId));
+        return;
+      }
+      if (file.uploadedAttachmentId && file.uploadEnvironmentId === environmentId) {
+        onFileOpen({ ...file, id: file.uploadedAttachmentId });
+        return;
+      }
+    }
+    setPreviewFileId(fileId);
+  };
+  const openComposerFileStable = useStableCallback(openComposerFile);
   const expandComposerImage = (imageId: string) => {
     const preview =
       buildExpandedImagePreview(
@@ -1006,7 +1028,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectId: activeProjectId ?? undefined,
     openFile: (fileId: string) => {
       if (composerFiles.some((file) => file.id === fileId)) {
-        setPreviewFileId(fileId);
+        openComposerFile(fileId);
         return;
       }
       const queuedFile = activeEditingQueuedAttachments?.find(
@@ -4796,7 +4818,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentId={environmentId}
         attachmentDraftTarget={attachmentDraftTarget}
         canOperateThread={canOperateThread}
-        onPreviewFile={setPreviewFileId}
+        onPreviewFile={openComposerFileStable}
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;

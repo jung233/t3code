@@ -186,6 +186,12 @@ jobs:
       - name: Check system Tailscale route ownership
         working-directory: packages/tailscale
         run: vp test run src/tailscale.test.ts
+      - name: Check document associations, permissions and preview fallback
+        run: |
+          (cd packages/shared && vp test run src/fileLinks.test.ts)
+          (cd apps/desktop && vp test run src/ipc/methods/openDocument.test.ts)
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          (cd apps/web && vp test run src/components/ChatMarkdown.permissions.browser.test.tsx src/components/files/FileBrowserPanel.browser.test.tsx)
       - name: Check official and Raymond update targets
         run: |
           (cd packages/shared && vp test run src/t3Version.test.ts src/semver.test.ts src/cliRelease.test.ts)
@@ -382,7 +388,7 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: |
-          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts
+          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts
           pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK
