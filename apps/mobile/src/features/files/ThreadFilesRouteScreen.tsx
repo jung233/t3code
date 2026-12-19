@@ -25,6 +25,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat";
 import { videoMimeType } from "@t3tools/shared/video";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import {
   filePreviewKind,
   isWorkspaceBrowserPreviewPath,
@@ -485,6 +486,27 @@ function FilesToolbarBottomFade() {
   );
 }
 
+function systemDocumentSource(
+  environmentId: EnvironmentId | null,
+  threadId: ThreadId | null,
+  cwd: string | null,
+  relativePath: string,
+): FilePreviewSource | null {
+  if (Platform.OS !== "android" || !environmentId || !cwd) return null;
+  const path = resolveWorkspaceFilePath(cwd, relativePath);
+  const mimeType = systemDocumentMimeType(path);
+  if (!mimeType) return null;
+  return {
+    kind: mimeType === "application/pdf" ? "pdf" : "document",
+    name: basename(path),
+    mimeType,
+    environmentId,
+    resource: threadId
+      ? { _tag: "media-file", threadId, path, disposition: "attachment" }
+      : { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" },
+  };
+}
+
 export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -496,6 +518,10 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     props.route.params,
   );
   const hasFileInspector = fileInspector.supported && threadId !== null;
+  const [document, setDocument] = useState<FilePreviewSource | null>(null);
+  const viewer = document ? (
+    <FilePreviewModal source={document} onRequestClose={() => setDocument(null)} />
+  ) : null;
   const messages = useMessages();
   const fileAccessSession = useEnvironmentQuery(
     environmentId !== null ? environmentSession.sessionStateAtom(environmentId) : null,
@@ -533,6 +559,11 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
 
   const handleSelectFile = (path: string) => {
     if (environmentId === null || cwd === null) {
+      return;
+    }
+    const source = systemDocumentSource(environmentId, threadId, cwd, path);
+    if (source) {
+      setDocument(source);
       return;
     }
     const params = {
@@ -603,16 +634,20 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
 
   if (hasFileInspector) {
     return (
-      <ThreadRouteScreen
-        onReturnToThread={handleReturnToThread}
-        renderInspector={renderInspector}
-        route={props.route}
-      />
+      <>
+        <ThreadRouteScreen
+          onReturnToThread={handleReturnToThread}
+          renderInspector={renderInspector}
+          route={props.route}
+        />
+        {viewer}
+      </>
     );
   }
 
   return (
     <View className="flex-1">
+      {viewer}
       <FilesBrowserHeader
         projectName={projectName}
         searchQuery={searchQuery}
@@ -909,6 +944,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleSelectFile = (path: string) => {
     const targetPath =
       directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
+    const source = systemDocumentSource(environmentId, threadId, cwd, targetPath);
+    if (source) {
+      setFullScreenPreview(source);
+      return;
+    }
     const segments = fileRoutePathSegments(
       resolveWorkspaceRelativeFilePath(cwd, targetPath) ?? targetPath,
     );
@@ -959,6 +999,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     <>
       {inspector}
       {content}
+      <FilePreviewModal
+        source={fullScreenPreview}
+        onRequestClose={() => setFullScreenPreview(null)}
+      />
     </>
   );
 
@@ -1240,10 +1284,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
         ) : null}
       </ScreenContent>
-      <FilePreviewModal
-        source={fullScreenPreview}
-        onRequestClose={() => setFullScreenPreview(null)}
-      />
       {quotedToastCount > 0 ? (
         <View
           pointerEvents="none"

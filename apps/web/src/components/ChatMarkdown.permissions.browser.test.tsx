@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   allowed: true,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
+  openDocument: vi.fn(),
   link: vi.fn(),
   unlink: vi.fn(),
   search: vi.fn(),
@@ -105,6 +106,9 @@ vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+vi.mock(import("./files/useOpenSystemDocument"), () => ({
+  useOpenSystemDocument: () => state.allowed ? state.openDocument : null,
+}));
 vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
 // Desktop can forward this environment's ports: it runs on another machine.
 vi.mock(import("../state/portForwards"), async (original) => ({
@@ -180,6 +184,7 @@ function setup() {
   state.openExternal.mockReset().mockResolvedValue(undefined);
   state.copy.mockReset().mockResolvedValue(undefined);
   state.download.mockReset();
+  state.openDocument.mockReset().mockResolvedValue(true);
   const { openFile } = useRightPanelStore.getState();
   useRightPanelStore.setState({ openFile: state.openFile });
   stack.defer(() => useRightPanelStore.setState({ openFile }));
@@ -222,6 +227,18 @@ async function setAllowed(allowed: boolean) {
     for (const listener of state.listeners) listener();
   });
 }
+
+it("opens the resolved document and keeps preview available after access changes", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Report](docs/report%202.pdf)");
+  await act(async () => screen.anchor().click());
+  await vi.waitFor(() => expect(state.openDocument).toHaveBeenCalledWith("/work", "/work/docs/report 2.pdf"));
+  expect(state.openFile).not.toHaveBeenCalled();
+  await setAllowed(false);
+  await act(async () => screen.anchor().click());
+  await vi.waitFor(() => expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/report 2.pdf", undefined));
+  expect(state.openDocument).toHaveBeenCalledTimes(1);
+});
 
 it("removes host actions after revocation while keeping file preview and copying", async () => {
   using _setup = setup();

@@ -68,6 +68,14 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
 }
 
 describe("resolveFleetTargetVersion", () => {
+  it("keeps the Raymond target until the registry has a newer upstream build", () => {
+    const current = "0.1.17-nightly.20261218.6418";
+    const offered = `${current}-raymond-branch-0.2`;
+    const next = "0.1.17-nightly.20261218.6419";
+    expect(resolveFleetTargetVersion(offered, current)).toBe(offered);
+    expect(resolveFleetTargetVersion(offered, next)).toBe(next);
+  });
+
   it("moves servers to a newer release on this app's track only", () => {
     const offered = "0.1.14-nightly.20261201.5550";
     expect(resolveFleetTargetVersion(offered, "0.1.14-nightly.20261201.5564")).toBe(
@@ -80,6 +88,28 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("skips current official desktops and selects the right target for each older host", () => {
+    const current = "0.1.17-nightly.20261218.6418";
+    const release = `${current}-raymond-branch-0.2`;
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("LWFDesktop", current, "desktop-managed"),
+        machine("ahead", "0.1.17-nightly.20261218.6419", "desktop-managed"),
+        machine("older", "0.1.17-nightly.20261218.6412", "desktop-managed"),
+        machine("service", "0.1.17-nightly.20261218.6412", "boot-service"),
+        machine("raymond", `${current}-raymond-branch-0.1`, "desktop-managed"),
+        machine("updated", release, "desktop-managed"),
+      ],
+      release,
+    );
+    expect(skipped).toEqual([]);
+    expect(targets.map(({ serverLabel, targetVersion }) => [serverLabel, targetVersion])).toEqual([
+      ["older", current],
+      ["service", current],
+      ["raymond", release],
+    ]);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [
@@ -126,6 +156,20 @@ describe("collectChannelSwitchTargets", () => {
   const NIGHTLY = "0.1.4-nightly.20261027.3796";
   const OLD_NIGHTLY = "0.1.3-nightly.20261001.3500";
   const NEWER_NIGHTLY = "0.1.4-nightly.20261020.3700";
+  it("saves the track of a current official desktop and sends older hosts an official tag", () => {
+    const { targets } = collectChannelSwitchTargets(
+      [
+        machine("current", NIGHTLY, "desktop-managed"),
+        machine("older", OLD_NIGHTLY, "desktop-managed"),
+      ],
+      { channel: "nightly", version: `${NIGHTLY}-raymond-branch-0.2`, databaseMigration: 69 },
+    );
+    expect(targets.map((t) => [t.serverLabel, t.targetVersion, t.trackOnly ?? false])).toEqual([
+      ["current", NIGHTLY, true],
+      ["older", NIGHTLY, false],
+    ]);
+  });
+
   // What each server reports as its database's highest migration.
   const host = (
     base: UpdateEverythingMachine,

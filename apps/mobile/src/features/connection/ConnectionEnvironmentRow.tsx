@@ -37,6 +37,7 @@ function connectionStatusLabel(
   return environmentStatusText(
     {
       phase: environment.connectionState,
+      ...(environment.tunnel ? { tunnel: environment.tunnel } : {}),
       error: environment.connectionError,
       ...(environment.i18nConnectionError === undefined
         ? {}

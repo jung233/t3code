@@ -166,7 +166,9 @@ export function WorkspaceConnectionTitle(props: {
             "font-t3-bold",
             status.syncing ? "text-primary-text" : "text-foreground-muted",
           )}
-          numberOfLines={1}
+          numberOfLines={2}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
           style={{ flexShrink: 1, fontSize: (size === "pageTitle" ? 20 : 16) * scale }}
         >
           {status.label}
