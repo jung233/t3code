@@ -124,7 +124,6 @@ def next_release():
 def build_source(release, branch_tag):
     # The merge base separates the fork changes from commits newer than the release.
     tag = release["tag_name"]
-    git("sparse-checkout", "disable")
     history()
     git("fetch", "--no-tags", upstream_git.URL,
         "refs/heads/main:refs/remotes/official/main", f"refs/tags/{tag}:refs/remotes/official/release")
@@ -139,9 +138,15 @@ def build_source(release, branch_tag):
     print(f"Branch {source}, base {base}, official {target}", flush=True)
     output(upstream=target, branch_commit=source)
     if base != target:
+        # The tag can have an older version of a deleted file than the patch base.
+        present = git("ls-tree", "-r", "--name-only", source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
+        deleted = [path for path in upstream_git.REMOVED_TELEMETRY if path not in present]
+        excluded = (*upstream_git.AUTOMATION, *deleted)
         patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, source,
-                                 "--", ".", *(":(exclude)" + path for path in upstream_git.AUTOMATION)])
+                                 "--", ".", *(":(exclude)" + path for path in excluded)])
         git("switch", "--detach", target)
+        if deleted:
+            git("rm", "--quiet", "--ignore-unmatch", "--", *deleted)
         if patch:
             sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
         git("restore", "--source=" + source, "--staged", "--worktree", "--", *upstream_git.AUTOMATION)

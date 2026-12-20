@@ -7,6 +7,13 @@ OFFICIAL = "pingdotgg/t3code"
 URL = f"https://github.com/{OFFICIAL}.git"
 BRANCH = "refs/heads/meshdesk"
 AUTOMATION = (".github/workflows", ".github/raymond")
+REMOVED_TELEMETRY = (
+    "infra/relay/src/mobileTelemetry/MobileTelemetry.ts",
+    "infra/relay/src/mobileTelemetry/monitoring.ts",
+    "infra/relay/src/mobileTelemetry/otlpLogs.ts",
+    "infra/relay/src/mobileTelemetry/sourceMap.test.ts",
+    "infra/relay/src/mobileTelemetry/sourceMap.ts",
+)
 
 
 def git(*args):
@@ -25,6 +32,18 @@ def check_privacy():
     sp.run(["python3", ".github/raymond/privacy.py"], check=True)
 
 
+def keep_telemetry_deletions():
+    """Resolve only files present in the merge base and upstream, deleted on meshdesk."""
+    stages = {}
+    for row in git("ls-files", "--unmerged", "--", *REMOVED_TELEMETRY).splitlines():
+        metadata, path = row.split("\t", 1)
+        stages.setdefault(path, set()).add(metadata.split()[2])
+    deleted = [path for path in REMOVED_TELEMETRY if stages.get(path) == {"1", "3"}]
+    if deleted:
+        git("rm", "--quiet", "--", *deleted)
+        print("Kept fork telemetry deletions:", ", ".join(deleted), flush=True)
+
+
 def ensure_merged(target):
     """Use the same protected merge for a scheduled sync and a missing release commit."""
     if not is_ancestor(target, "HEAD"):
@@ -32,6 +51,8 @@ def ensure_merged(target):
         if merge.returncode and not git("ls-files", "-u"):
             merge.check_returncode()
         git("restore", "--source=HEAD", "--staged", "--worktree", "--", *AUTOMATION)
+        if merge.returncode:
+            keep_telemetry_deletions()
         conflicts = git("diff", "--name-only", "--diff-filter=U")
         if conflicts:
             raise RuntimeError(f"Resolve upstream conflicts on meshdesk:\n{conflicts}")

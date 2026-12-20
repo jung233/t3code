@@ -18,6 +18,8 @@ jobs:
         with:
           ref: meshdesk
           fetch-depth: 0
+      - name: Check merge conflicts and release source selection
+        run: python3 -m unittest discover -s .github/raymond -p 'test_upstream.py' -v
       - name: Merge official main and retain the fork's automation
         run: |
           set -euo pipefail

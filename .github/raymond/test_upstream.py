@@ -12,6 +12,7 @@ from upstream import git
 
 TAG = "v0.1.17-nightly.20261218.6418"
 BRANCH_TAG = TAG + "-raymond-branch-0.1"
+SOURCE_MAP = "infra/relay/src/mobileTelemetry/sourceMap.ts"
 
 
 class ReleaseSource(unittest.TestCase):
@@ -42,15 +43,17 @@ class ReleaseSource(unittest.TestCase):
         git("config", "user.name", "Release test")
         git("config", "user.email", "test@example.invalid")
         git("remote", "add", "origin", str(self.fork))
-        self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base"})
+        self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base", SOURCE_MAP: "base"})
         git("switch", "-qc", "meshdesk")
+        git("rm", "-q", "--", SOURCE_MAP)
         self.before = self.commit({"feature.txt": "fork", ".github/workflows/ci.yml": "fork",
                                    ".github/raymond/version.txt": "fork"})
         git("push", "-q", "origin", "meshdesk")
         git("switch", "-q", "main")
-        self.target = self.commit({"official.txt": "released", ".github/workflows/ci.yml": "upstream"})
+        self.target = self.commit({"official.txt": "released", ".github/workflows/ci.yml": "upstream",
+                                   SOURCE_MAP: "released parser"})
         git("tag", "-a", TAG, "-m", "Official release")
-        self.later = self.commit({"official.txt": "after the release"})
+        self.later = self.commit({"official.txt": "after the release", SOURCE_MAP: "newer parser"})
         git("push", "-q", str(self.official), "main", "refs/tags/" + TAG)
         git("switch", "-q", "meshdesk")
 
@@ -64,9 +67,16 @@ class ReleaseSource(unittest.TestCase):
         self.assertEqual(git("show", source + ":official.txt"), "released")
         self.assertEqual(git("show", source + ":feature.txt"), "fork")
         self.assertEqual(git("show", source + ":.github/workflows/ci.yml"), "fork")
+        for revision in (branch, source):
+            self.assertEqual(git("ls-tree", "-r", "--name-only", revision, "--", SOURCE_MAP), "")
         return source, branch
 
     def test_release_between_syncs_merges_exact_tag_once(self):
+        git("clone", "-q", "--depth=1", "--branch", "meshdesk", self.fork.as_uri(), "shallow")
+        self.enterContext(chdir(Path.cwd() / "shallow"))
+        git("config", "user.name", "Release test")
+        git("config", "user.email", "test@example.invalid")
+        self.assertEqual(git("rev-parse", "--is-shallow-repository"), "true")
         _, merged = self.build()
         self.assertEqual(git("show", "-s", "--format=%P", merged), self.before + " " + self.target)
         self.assertFalse(upstream.is_ancestor(self.later, merged))
@@ -85,7 +95,23 @@ class ReleaseSource(unittest.TestCase):
         git("push", "-q", "origin", "meshdesk")
         with self.assertRaisesRegex(RuntimeError, "official.txt"):
             upstream.ensure_merged(self.target)
+        self.assertEqual(git("diff", "--name-only", "--diff-filter=U"), "official.txt")
         self.assertEqual(git("ls-remote", "origin", upstream.BRANCH).split()[0], conflicting)
+
+    def test_unrelated_deletion_requires_review(self):
+        git("rm", "-q", "--", "official.txt")
+        deleted = self.commit({})
+        git("push", "-q", "origin", "meshdesk")
+        with self.assertRaisesRegex(RuntimeError, "official.txt"):
+            upstream.ensure_merged(self.target)
+        self.assertEqual(git("ls-remote", "origin", upstream.BRANCH).split()[0], deleted)
+
+    def test_two_edits_to_a_telemetry_file_require_review(self):
+        edited = self.commit({SOURCE_MAP: "custom parser"})
+        git("push", "-q", "origin", "meshdesk")
+        with self.assertRaisesRegex(RuntimeError, "sourceMap.ts"):
+            upstream.ensure_merged(self.target)
+        self.assertEqual(git("ls-remote", "origin", upstream.BRANCH).split()[0], edited)
 
     def test_release_parent_alone_cannot_substitute_for_branch_merge(self):
         source = git("commit-tree", "HEAD^{tree}", "-p", self.target, "-p", self.before, "-m", "stale")

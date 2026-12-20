@@ -46,7 +46,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: meshdesk
-          sparse-checkout: .github/raymond
+          # Merge files from both remotes with a complete tip and deepen history on demand.
+          fetch-depth: 1
       - name: Check release selection, versioning and commit ancestry
         run: python3 -m unittest discover -s .github/raymond -p 'test_*.py' -v
       - id: plan
