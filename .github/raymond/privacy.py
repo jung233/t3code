@@ -13,6 +13,11 @@ def check(name, data):
         raise SystemExit(f"Review {match.group().decode()} in {name}")
 
 if len(sys.argv) == 1:
+    from upstream import REMOVED_TELEMETRY, git
+
+    restored = git("ls-files", "--", *REMOVED_TELEMETRY)
+    if restored:
+        raise SystemExit("Review restored telemetry modules:\n" + restored)
     files = sp.check_output(["git", "ls-files", "-z", "--", "apps/mobile", "apps/server", "apps/desktop",
                              "apps/web", "packages/shared", "packages/contracts", "packages/client-runtime"]).decode().split("\0")
     for name in files:
@@ -29,6 +34,12 @@ if len(sys.argv) == 1:
     tracer = Path("packages/shared/src/relayTracing.ts").read_text()
     if "OtlpTracer" in tracer or "HttpClient" in tracer:
         raise SystemExit("Review relay trace exports")
+    handshake = Path("packages/client-runtime/src/authorization/remote.ts").read_text()
+    if "hashTelemetryId" in handshake or "AnalyticsDevice" in handshake:
+        raise SystemExit("Review client identification in the WebSocket handshake")
+    startup = Path("apps/web/src/appInit.tsx").read_text()
+    if "startTelemetry(" in startup or "startClientErrorReporting(" in startup:
+        raise SystemExit("Review telemetry startup in the web client")
 else:
     for arg in sys.argv[1:]:
         root = Path(arg)

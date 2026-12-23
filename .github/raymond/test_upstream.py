@@ -13,6 +13,7 @@ from upstream import git
 TAG = "v0.1.17-nightly.20261218.6418"
 BRANCH_TAG = TAG + "-raymond-branch-0.1"
 SOURCE_MAP = "infra/relay/src/mobileTelemetry/sourceMap.ts"
+TASK_ANALYTICS = "apps/server/src/telemetry/DelegatedTaskAnalytics.ts"
 
 
 class ReleaseSource(unittest.TestCase):
@@ -43,17 +44,19 @@ class ReleaseSource(unittest.TestCase):
         git("config", "user.name", "Release test")
         git("config", "user.email", "test@example.invalid")
         git("remote", "add", "origin", str(self.fork))
-        self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base", SOURCE_MAP: "base"})
+        self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base",
+                     SOURCE_MAP: "base", TASK_ANALYTICS: "base analytics"})
         git("switch", "-qc", "meshdesk")
-        git("rm", "-q", "--", SOURCE_MAP)
+        git("rm", "-q", "--", SOURCE_MAP, TASK_ANALYTICS)
         self.before = self.commit({"feature.txt": "fork", ".github/workflows/ci.yml": "fork",
                                    ".github/raymond/version.txt": "fork"})
         git("push", "-q", "origin", "meshdesk")
         git("switch", "-q", "main")
         self.target = self.commit({"official.txt": "released", ".github/workflows/ci.yml": "upstream",
-                                   SOURCE_MAP: "released parser"})
+                                   SOURCE_MAP: "released parser", TASK_ANALYTICS: "released analytics"})
         git("tag", "-a", TAG, "-m", "Official release")
-        self.later = self.commit({"official.txt": "after the release", SOURCE_MAP: "newer parser"})
+        self.later = self.commit({"official.txt": "after the release", SOURCE_MAP: "newer parser",
+                                  TASK_ANALYTICS: "later analytics"})
         git("push", "-q", str(self.official), "main", "refs/tags/" + TAG)
         git("switch", "-q", "meshdesk")
 
@@ -68,7 +71,8 @@ class ReleaseSource(unittest.TestCase):
         self.assertEqual(git("show", source + ":feature.txt"), "fork")
         self.assertEqual(git("show", source + ":.github/workflows/ci.yml"), "fork")
         for revision in (branch, source):
-            self.assertEqual(git("ls-tree", "-r", "--name-only", revision, "--", SOURCE_MAP), "")
+            self.assertEqual(git("ls-tree", "-r", "--name-only", revision, "--",
+                                 SOURCE_MAP, TASK_ANALYTICS), "")
         return source, branch
 
     def test_release_between_syncs_merges_exact_tag_once(self):
