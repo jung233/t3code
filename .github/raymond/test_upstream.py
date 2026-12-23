@@ -94,6 +94,30 @@ class ReleaseSource(unittest.TestCase):
         self.assertEqual(branch, merged)
         self.assertEqual(git("show", branch + ":official.txt"), "after the release")
 
+    def test_later_sync_resolution_stays_with_the_newer_official_code(self):
+        tagged = upstream.ensure_merged(self.target)
+        # Model a manual resolution that uses an API added after the release.
+        Path("official.txt").write_text("fork adapted to later API")
+        git("add", "official.txt")
+        merged = git("commit-tree", git("write-tree"), "-p", tagged, "-p", self.later,
+                     "-m", f"chore(sync): merge {upstream.OFFICIAL}@{self.later}")
+        git("switch", "--detach", merged)
+        tip = self.commit({".github/raymond/version.txt": "current automation"})
+        git("push", "-q", "origin", "HEAD:" + upstream.BRANCH)
+        source, branch = self.build()
+        self.assertEqual(branch, tip)
+        self.assertEqual(git("show", source + ":.github/raymond/version.txt"), "current automation")
+        self.assertEqual(git("show", branch + ":official.txt"), "fork adapted to later API")
+
+    def test_fork_edits_after_a_newer_sync_reach_the_release(self):
+        upstream.ensure_merged(self.target)
+        upstream.ensure_merged(self.later)
+        tip = self.commit({"new-feature.txt": "latest fork code"})
+        git("push", "-q", "origin", "meshdesk")
+        source, branch = self.build()
+        self.assertEqual(branch, tip)
+        self.assertEqual(git("show", source + ":new-feature.txt"), "latest fork code")
+
     def test_conflict_preserves_remote_branch(self):
         conflicting = self.commit({"official.txt": "customization"})
         git("push", "-q", "origin", "meshdesk")

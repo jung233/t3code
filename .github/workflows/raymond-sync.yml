@@ -36,7 +36,7 @@ jobs:
           (cd packages/client-runtime && vp test run src/authorization/remote.test.ts src/connection/tunnel.test.ts src/connection/presentation.test.ts) || result=1
           (cd apps/server && vp test run src/cloud/npmRelease.test.ts src/cloud/relayTracing.test.ts src/telemetry/AnalyticsService.test.ts) || result=1
           (cd apps/desktop && vp test run src/ipc/methods/openDocument.test.ts src/window/WindowsDisplayPower.test.ts) || result=1
-          (cd apps/web && vp test run src/lib/runtime.test.ts src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts) || result=1
+          (cd apps/web && vp test run src/lib/runtime.test.ts src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts src/components/settings/ConnectionsSettings.logic.test.ts) || result=1
           exit "$result"
       - name: Check system document handling in chat and the file tree
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}

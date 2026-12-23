@@ -87,6 +87,10 @@ def history():
     if git("rev-parse", "--is-shallow-repository") == "true":
         git("fetch", "--unshallow", "--no-tags", "origin", "meshdesk")
 
+def is_upstream_sync(commit, parents):
+    return (len(parents) == 2 and
+            git("show", "-s", "--format=%s", commit) == f"chore(sync): merge {upstream}@{parents[1]}")
+
 def changed_since(previous):
     if git("rev-parse", "HEAD") == previous:
         return False
@@ -94,7 +98,7 @@ def changed_since(previous):
     git("merge-base", "--is-ancestor", previous, "HEAD")
     for commit in git("rev-list", "--first-parent", previous + "..HEAD").splitlines():
         parents = git("show", "-s", "--format=%P", commit).split()
-        if len(parents) == 2 and git("show", "-s", "--format=%s", commit) == f"chore(sync): merge {upstream}@{parents[1]}":
+        if is_upstream_sync(commit, parents):
             continue
         paths = git("diff", "--name-only", "-z", parents[0], commit).split("\0")
         if any(product_path(path) for path in paths):
@@ -121,6 +125,20 @@ def next_release():
                                         state["upstreamCommit"], state["branchCommit"])
     return selected
 
+def release_patch_source(source, target):
+    """Use the fork's resolutions closest to the tag, retaining later fork edits."""
+    exclusions = [":(exclude)" + path for path in upstream_git.AUTOMATION]
+    while True:
+        parents = git("show", "-s", "--format=%P", source).split()
+        if not parents or not upstream_git.is_ancestor(target, parents[0]):
+            return source
+        if is_upstream_sync(source, parents):
+            if not upstream_git.is_ancestor(parents[1], "refs/remotes/official/main"):
+                return source
+        elif len(parents) != 1 or git("diff", "--name-only", parents[0], source, "--", ".", *exclusions):
+            return source
+        source = parents[0]
+
 def build_source(release, branch_tag):
     # The merge base separates the fork changes from commits newer than the release.
     tag = release["tag_name"]
@@ -132,17 +150,18 @@ def build_source(release, branch_tag):
     if re.fullmatch("[a-f0-9]{40}", expected) and expected != target:
         raise RuntimeError(f"Official release {tag} and its tag point to different commits")
     source = upstream_git.ensure_merged(target)
-    base = git("merge-base", source, "refs/remotes/official/main")
+    patch_source = release_patch_source(source, target)
+    base = git("merge-base", patch_source, "refs/remotes/official/main")
     if upstream_git.is_ancestor(base, target):
         base = target
-    print(f"Branch {source}, base {base}, official {target}", flush=True)
+    print(f"Branch {source}, fork patch {patch_source}, base {base}, official {target}", flush=True)
     output(upstream=target, branch_commit=source)
-    if base != target:
+    if base != target or patch_source != source:
         # The tag can have an older version of a deleted file than the patch base.
-        present = git("ls-tree", "-r", "--name-only", source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
+        present = git("ls-tree", "-r", "--name-only", patch_source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
         deleted = [path for path in upstream_git.REMOVED_TELEMETRY if path not in present]
         excluded = (*upstream_git.AUTOMATION, *deleted)
-        patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, source,
+        patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, patch_source,
                                  "--", ".", *(":(exclude)" + path for path in excluded)])
         git("switch", "--detach", target)
         if deleted:

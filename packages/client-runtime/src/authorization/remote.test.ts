@@ -184,7 +184,7 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
+  it.effect("proves the DPoP upgrade and keeps connection analytics out of the URL", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
@@ -215,9 +215,7 @@ describe("remote environment authorization", () => {
         },
         { method: "GET", url: "https://remote.example.com/ws", accessToken: "ws-ticket" },
       ]);
-      expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
-      );
+      expect(url).toBe("wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2");
     }),
   );
 
