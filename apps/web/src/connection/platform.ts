@@ -402,7 +402,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   },
 );
 
-const analyticsDevice = { id: Effect.succeedNone };
+const analyticsDevice = { id: Effect.succeedNone, enabled: () => false };
 
 const layerCapabilities = Layer.effectContext(
   Effect.sync(() => {

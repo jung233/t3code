@@ -1,10 +1,12 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
+import { scrubErrorTag } from "./telemetryScrub.ts";
 
 export interface RelayClientTracingConfig {
   readonly tracesUrl: string;
@@ -28,14 +30,6 @@ export class RelayClientTracer extends Context.Reference(
     defaultValue: () => Option.none<Tracer.Tracer>(),
   },
 ) {}
-
-export function layer(
-  _config: RelayClientTracingConfig | null,
-  _resource: RelayClientTracingResource,
-  _options?: { readonly isEnabled?: () => boolean },
-) {
-  return Layer.succeed(RelayClientTracer, Option.none());
-}
 
 class LocalTracer extends Context.Reference("@t3tools/shared/relayTracing/LocalTracer", {
   defaultValue: () => Option.none<Tracer.Tracer>(),
@@ -75,10 +69,9 @@ export const withLocalTracing = <A, E, R>(effect: Effect.Effect<A, E, R>): Effec
 
 // Relay exports keep error types. Messages and stacks can contain customer data.
 function traceSafeError(value: unknown, seen = new WeakSet<object>()): Error {
-  const name =
-    typeof value === "object" && value !== null && "name" in value && typeof value.name === "string"
-      ? value.name
-      : "Error";
+  const name = scrubErrorTag(
+    typeof value === "object" && value !== null && "name" in value ? value.name : undefined,
+  );
 
   let cause: Error | undefined;
   if (typeof value === "object" && value !== null && !seen.has(value)) {
@@ -121,15 +114,43 @@ const REQUEST_ADDRESS_ATTRIBUTES = new Set([
   "server.port",
 ]);
 
-export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
+const SECOND_NS = 1_000_000_000n;
+const MAX_SPAN_AGE_NS = 24n * 60n * 60n * SECOND_NS;
+
+export function nonInterferingTracer(
+  delegate: Tracer.Tracer,
+  time = relayClock(Clock.Clock.defaultValue()),
+): Tracer.Tracer {
   return Tracer.make({
     span(options) {
-      const span = delegate.span(options);
+      // Measure age on the device clock before applying the server offset to both endpoints.
+      const ticks = time.monotonicNanos();
+      const local = time.localNanos();
+      const started = time.now(ticks, local);
+      const originalStart = options.startTime ?? 0n;
+      const age = local - originalStart;
+      const startTime =
+        originalStart <= 0n || age < 0n || age > MAX_SPAN_AGE_NS ? started : started - age;
+      const shift = startTime - originalStart;
+      const span = delegate.span(
+        startTime === options.startTime ? options : { ...options, startTime },
+      );
       const end = span.end.bind(span);
       const attribute = span.attribute.bind(span);
       span.end = (endTime, exit) => {
         try {
-          end(endTime, traceSafeExit(exit));
+          // Use the same shift for both ends, including Effect's 0/0 when timing is disabled.
+          let safeEnd = (endTime ?? 0n) + shift;
+          // Monotonic time can pause during suspend, so accept the wall clock when it is later.
+          const ticksNow = time.monotonicNanos();
+          const elapsed = started + (ticksNow - ticks);
+          const wall = time.now(ticksNow);
+          const finished = wall > elapsed ? wall : elapsed;
+          if (safeEnd < startTime || safeEnd > finished) {
+            safeEnd = finished < startTime ? startTime : finished;
+          }
+          if (shift !== 0n || safeEnd !== endTime) attribute("t3code.timestamp_corrected", true);
+          end(safeEnd, traceSafeExit(exit));
         } catch {}
       };
       span.attribute = (key, value) => {
@@ -141,4 +162,42 @@ export function nonInterferingTracer(delegate: Tracer.Tracer): Tracer.Tracer {
     },
     ...(delegate.context ? { context: delegate.context } : {}),
   });
+}
+
+function relayClock(clock: Clock.Clock) {
+  return {
+    monotonicNanos: () => clock.monotonicTimeNanosUnsafe(),
+    localNanos: () => clock.currentTimeNanosUnsafe(),
+    now: (_ticks: bigint, local = clock.currentTimeNanosUnsafe()) => local,
+  };
+}
+
+/**
+ * Whether relay traces may leave, as numbered intervals. An interval ends for good when consent
+ * is withdrawn, so nothing recorded in it can be sent after consent returns.
+ */
+export interface RelayTracingConsent {
+  /** The current interval, or null while tracing is not allowed. */
+  readonly current: () => number | null;
+  /** Call right after an input of `isAllowed` changes, so a short opt-out is not missed. */
+  readonly update: () => void;
+}
+
+export function makeConsent(isAllowed: () => boolean): RelayTracingConsent {
+  let interval = 0;
+  // Every denied read ends the interval, so an input changed without `update` still counts.
+  const current = () => {
+    if (isAllowed()) return interval;
+    interval += 1;
+    return null;
+  };
+  return { current, update: current };
+}
+
+export function layer(
+  _config: RelayClientTracingConfig | null,
+  _resource: RelayClientTracingResource,
+  _options?: { readonly consent?: RelayTracingConsent },
+) {
+  return Layer.succeed(RelayClientTracer, Option.none());
 }

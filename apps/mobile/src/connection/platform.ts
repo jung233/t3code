@@ -114,6 +114,7 @@ const layerCapabilities = Layer.effectContext(
       ),
       Context.add(ClientCapabilities.AnalyticsDevice, {
         id: Effect.succeedNone,
+        enabled: () => false,
       }),
       Context.add(
         ClientCapabilities.RelayDeviceIdentity,

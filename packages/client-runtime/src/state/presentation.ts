@@ -77,9 +77,14 @@ function sameConnection(
   left: EnvironmentConnectionPresentation,
   right: EnvironmentConnectionPresentation,
 ): boolean {
-  return left.phase === right.phase && left.tunnel === right.tunnel &&
-    left.error === right.error && left.traceId === right.traceId &&
-    left.awaitingApproval === right.awaitingApproval;
+  return (
+    left.phase === right.phase &&
+    left.tunnel === right.tunnel &&
+    left.awaitingApproval === right.awaitingApproval &&
+    left.error === right.error &&
+    left.traceId === right.traceId &&
+    left.signInMissing === right.signInMissing
+  );
 }
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {

@@ -2,10 +2,9 @@ import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
 } from "@t3tools/shared/relayAuth";
+import { makeConsent } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
-
-import { isHostedStaticApp } from "../hostedPairing";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
@@ -56,6 +55,7 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   };
 }
 
+export const relayTracingConsent = makeConsent(() => false);
 export function setServerRelayTelemetry(_allowed: boolean | null): void {}
 export function relayTelemetryEnabled(): boolean | null { return false; }
 export function resolveRelayTracingConfig(): import("@t3tools/shared/relayTracing").RelayClientTracingConfig | null {
