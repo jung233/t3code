@@ -36,6 +36,8 @@ import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+import * as MeshHost from "../backend/MeshHost.ts";
+import * as MeshManagedPolicy from "./DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
@@ -292,6 +294,14 @@ const startLocalBackend = Effect.gen(function* () {
     yield* desktopWindow.showConnectingSplash;
   }
   yield* primaryBackend.start;
+  const meshAllowed = yield* (yield* MeshManagedPolicy.DesktopManagedPolicy).read.pipe(
+    Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (meshAllowed && !settings.wslOnly && environment.platform === "win32") {
+    MeshHost.initialize(environment.stateDir, environment.resourcesPath, backendPort, backendConfig.tailscaleServeEnabled);
+    yield* Effect.addFinalizer(() => Effect.promise(MeshHost.shutdown));
+  }
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
   // The renderer asks for this token first; minting it at readiness saves a round trip.

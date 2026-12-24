@@ -58,6 +58,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { environmentProjects } from "../state/projects";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { createDisplayNotificationQueue } from "./sleepingDisplayNotifications";
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -108,6 +109,8 @@ export function startThreadNotifications(
   const badged = new Set<string>();
   const macDesktop = window.desktopBridge?.getClientPlatform() === "darwin";
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  const displayQueue = createDisplayNotificationQueue();
+  const stopDisplay = window.desktopBridge?.onDisplayPowerChange?.(displayQueue.power);
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
@@ -189,6 +192,7 @@ export function startThreadNotifications(
   };
   const closeMatchingNotifications = (shouldClose: (key: string) => boolean) => {
     closeToasts(shouldClose);
+    displayQueue.remove(shouldClose);
     const count = badged.size;
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
@@ -464,10 +468,21 @@ export function startThreadNotifications(
         if (!state) return;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
-          const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
-            present(environmentId, state, kind, m);
-          }
+          const key = threadKey({ environmentId, threadId });
+          const visited = visitedAtMs(state.thread);
+          const { attention, completedAt } = state;
+          const runId = state.thread.latestRun?.runId;
+          displayQueue.submit(key, () => {
+            if (watched.get(environmentId) !== entry || entry.reconnecting) return;
+            const current = entry.previous.get(threadId);
+            if (!current || visitedAtMs(current.thread) > visited || current.thread.archivedAt !== null ||
+              current.raw.latestRunQuiet || current.raw.latestRunStopRequested ||
+              isSnoozedForNotification(current.thread, current.completedAt, Date.now())) return;
+            if (kind === "completion"
+              ? !current.settled || current.completedAt !== completedAt || current.thread.latestRun?.runId !== runId
+              : current.attention !== attention) return;
+            present(environmentId, current, kind, m);
+          });
         });
       }),
     };
@@ -542,6 +557,7 @@ export function startThreadNotifications(
     const nextMode = getClientSettings().notificationMode;
     if (nextMode === appliedMode) return;
     appliedMode = nextMode;
+    displayQueue.clear();
     stopModeListeners();
     clearPending();
     const stops: Array<() => void> = [];
@@ -600,6 +616,7 @@ export function startThreadNotifications(
     syncProjectScope();
     applyMode();
     syncEnvironments();
+    displayQueue.allowWake(getClientSettings().notificationsWakeDisplay);
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
   const unsubscribeEnvironmentIds = registry.subscribe(
@@ -618,6 +635,8 @@ export function startThreadNotifications(
   onSettings();
 
   return () => {
+    stopDisplay?.();
+    displayQueue.clear();
     unsubscribeSettings();
     unsubscribeProjectScope();
     for (const unsubscribe of unsubscribeProjects) unsubscribe();

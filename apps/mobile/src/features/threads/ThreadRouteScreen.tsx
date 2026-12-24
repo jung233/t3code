@@ -1503,6 +1503,7 @@ function ThreadRouteContent(
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
       connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      tunnel: routeEnvironmentRuntime?.tunnel,
     },
     m,
   );

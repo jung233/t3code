@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareT3Versions } from "@t3tools/shared/t3Version";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -126,7 +126,7 @@ const isYieldingSshServer = Effect.fn("DesktopHomeOwner.isYieldingSshServer")(fu
   if (
     owner.serviceManaged === true ||
     owner.serverVersion === undefined ||
-    compareSemverVersions(owner.serverVersion, appVersion) > 0
+    compareT3Versions(owner.serverVersion, appVersion) > 0
   ) {
     return false;
   }

@@ -21,6 +21,8 @@ import {
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "./ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
+import { useOpenSystemDocument } from "./useOpenSystemDocument";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 
 interface ProjectFilePickerProps {
   readonly setOpen: (open: boolean) => void;
@@ -89,6 +91,7 @@ function EmptyProjectFilePicker() {
 
 function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveProjectTarget }) {
   const { target } = props;
+  const openSystemDocument = useOpenSystemDocument(target.environmentId);
   const gt = useGT();
   const messages = useMessages();
   const [query, setQuery] = useState("");
@@ -125,6 +128,11 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     ),
     icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
+      if (
+        openSystemDocument &&
+        systemDocumentMimeType(match.path) &&
+        (await openSystemDocument(target.cwd, match.path).catch(() => false))
+      ) return;
       useRightPanelStore.getState().openFile(target.threadRef, match.path);
     },
   }));

@@ -333,7 +333,7 @@ describe("tailscale", () => {
   });
 
   it.effect(
-    "manageTailscaleServe preserves a live third-party route and takes over once that listener dies",
+    "manageTailscaleServe preserves third-party routes until their owner releases the port",
     () =>
       Effect.gen(function* () {
         let otherLive = true;
@@ -379,6 +379,10 @@ describe("tailscale", () => {
         assert.isFalse(calls.some((args) => args.includes("--bg")));
 
         otherLive = false;
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal(currentRoot, "http://127.0.0.1:9000");
+        assert.isFalse(calls.some((args) => args.includes("--bg")));
+        currentRoot = null;
         yield* TestClock.adjust(Duration.seconds(30));
         assert.equal(currentRoot, "http://127.0.0.1:3773");
 

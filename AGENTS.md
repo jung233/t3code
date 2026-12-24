@@ -1,5 +1,16 @@
 # T3 Code
 
+## Raymond branch releases
+
+Use `<official version>-raymond-branch-<branch version>` for the app, GitHub Release, EXE, APK and update feeds. The Git tag adds a leading `v`. In `T3 Code 0.1.17-nightly.20261218.6399-raymond-branch-0.1`, the complete official Nightly version is `0.1.17-nightly.20261218.6399` and the branch version is `0.1`.
+
+- Sync official main every 12 hours. Check official releases daily at 00:17 UTC. Select the most recently published Nightly or stable release across both channels, keep its full tag and skip all intermediate releases.
+- Resolve the official tag to its commit. Merge that commit into `meshdesk` before building when the regular sync is behind. Build from the exact tag plus the fork changes. Verify the tag and the merged commit again before publication.
+- Advance the branch version once per published batch of fork product changes, starting with `0.1`, then `0.2`, `0.3` and so on. A fork-only release keeps the latest official version. An upstream-only release keeps the branch version. Changes to both parts advance both together.
+- Compare the full upstream version first, including the Nightly date and build. For equal upstream versions, compare the numeric branch revision only when both installations are Raymond builds. Send official hosts the upstream version as their update target.
+- Use the [release workflow](.github/workflows/meshdesk.yml) for builds. Its last published `branch-state.json` records both versions and source revisions. Retries, documentation edits and test-only changes keep the same branch version.
+- Maintain [The difference](README.md#the-difference) above **What you get**. List each user-visible fork change separately. When upstream ships equivalent behavior, strike through that item with `~~text~~` and link the upstream evidence. Keep any remaining branch-specific behavior on its own line.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.

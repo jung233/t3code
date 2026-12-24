@@ -69,6 +69,24 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it("hands Android viewers a scoped workspace document and retains positioned source links", () => {
+    const android = { ...input, systemDocuments: true };
+    expect(resolveMarkdownMediaPreview("reports/Q4.XLSX", android)).toMatchObject({
+      kind: "document",
+      source: {
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        resource: {
+          _tag: "media-file",
+          threadId: input.threadId,
+          path: "/repo/reports/Q4.XLSX",
+          disposition: "attachment",
+        },
+      },
+    });
+    expect(resolveMarkdownMediaPreview("report.pdf.exe", android)?.kind).toBe("file");
+    expect(resolveMarkdownMediaPreview("data.csv:3", android)).toBeNull();
+  });
+
   it.each([["src/main.ts:42", "/repo/src/main.ts", 42]])(
     "keeps positioned links on the file route: %s",
     (href, path, line) => {
