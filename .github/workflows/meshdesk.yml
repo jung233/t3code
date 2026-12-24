@@ -389,7 +389,7 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: |
-          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts
+          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts src/features/threads/HtmlRenderWebView.test.tsx
           pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK

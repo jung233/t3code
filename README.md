@@ -37,6 +37,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 
 - **Embedded Tailscale on Windows.** Sign in with an app-specific node and share only T3 Code.
 - **Embedded Tailscale on Android.** Pair by QR code and route approved hosts and ports through the app’s private node.
+- **Private HTML previews on Android.** Open inline and full-screen conversation pages over the paired connection. Retry requests a fresh link from the current host.
 - **Reuse system Tailscale.** Use the PC’s signed-in service and a private TLS certificate pinned by the phone. This works with Tailscale HTTPS certificates turned off.
 - **Device access.** Match the eight-character device code, approve each phone and revoke its live sessions from the PC.
 - ~~Share a desktop over Tailscale HTTPS Serve.~~ [Upstream supports Serve](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/desktop/src/backend/tailscaleEndpointProvider.ts).

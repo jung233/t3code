@@ -8,6 +8,8 @@ import android.net.Uri
 import android.net.Network
 import android.net.LinkProperties
 import android.net.ConnectivityManager
+import android.webkit.WebResourceResponse
+import com.reactnativecommunity.webview.RNCWebViewClient
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.Promise
@@ -104,8 +106,8 @@ private object MeshRoute {
     enabled = prefs.getBoolean("enabled", false)
     hosts = prefs.getStringSet("hosts", emptySet())?.toSet() ?: emptySet()
     val previous = ProxySelector.getDefault()
-    ProxySelector.setDefault(object : ProxySelector() {
-      override fun select(uri: URI): List<Proxy> {
+    ProxySelector.setDefault(object : ProxySelector(), RNCWebViewClient.DocumentRouter {
+      private fun privateProxy(uri: URI): Proxy? {
         val host = uri.host?.lowercase()
         val privateRoute = host?.endsWith(".t3mesh.invalid") == true
         val allowed = hosts
@@ -114,10 +116,17 @@ private object MeshRoute {
           val tls = !privateRoute && (uri.scheme == "https" || uri.scheme == "wss") && target in allowed
           val local = privateRoute && (uri.scheme == "http" || uri.scheme == "ws") && (uri.port == -1 || uri.port == 80)
           val port = if (enabled && (tls || (local && host in allowed)) && started) JSONObject(Mesh.status()).optInt("port") else 0
-          return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", if (port in 1..65535) port else 1)))
+          return Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", if (port in 1..65535) port else 1))
         }
-        return previous?.select(uri) ?: listOf(Proxy.NO_PROXY)
+        return null
       }
+
+      override fun select(uri: URI): List<Proxy> =
+        privateProxy(uri)?.let { listOf(it) } ?: previous?.select(uri) ?: listOf(Proxy.NO_PROXY)
+
+      override fun loadDocument(uri: Uri): WebResourceResponse? =
+        MeshWebViewAsset.load(uri, ::privateProxy)
+
       override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) {
         if (hosts.none { it.substringBefore(':') == uri.host?.lowercase() }) previous?.connectFailed(uri, sa, ioe)
       }

@@ -2515,6 +2515,7 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
+        key={JSON.stringify([props.environmentId, props.threadId, entry.render.attachmentId])}
         environmentId={props.environmentId}
         threadId={props.threadId}
         render={entry.render}

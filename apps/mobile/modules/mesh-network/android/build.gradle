@@ -16,5 +16,6 @@ android {
 
 dependencies {
   implementation project(':expo-modules-core')
+  implementation project(':react-native-webview')
   implementation files('libs/mesh.jar')
 }
