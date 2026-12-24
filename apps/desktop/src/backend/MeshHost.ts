@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { safeStorage, shell } from "electron";
 import * as Schema from "effect/Schema";
-import { MeshStatus, type MeshCommand } from "@t3tools/contracts";
+import { MeshStatus, type MeshCommand } from "@t3tools/contracts/ipc";
 
 type Child = ChildProcessByStdio<Writable, Readable, null>;
 const off: MeshStatus = { enabled: false, phase: "off", peers: [] };

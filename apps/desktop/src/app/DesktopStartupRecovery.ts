@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { compareT3Versions } from "@t3tools/shared/t3Version";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

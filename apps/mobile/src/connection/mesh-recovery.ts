@@ -1,6 +1,6 @@
 import { connectionRoutes, routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { requireOptionalNativeModule } from "expo";
 import * as Network from "expo-network";
 import { AppState } from "react-native";

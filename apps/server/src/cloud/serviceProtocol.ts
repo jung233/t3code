@@ -1,4 +1,4 @@
-import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import type { ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 import { compareT3Versions } from "@t3tools/shared/t3Version";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update

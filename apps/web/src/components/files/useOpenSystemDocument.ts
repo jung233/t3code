@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolvePathLinkTarget, systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { fileBasename, isAbsolutePath } from "@t3tools/shared/path";
 
