@@ -8,6 +8,7 @@ URL = f"https://github.com/{OFFICIAL}.git"
 BRANCH = "refs/heads/meshdesk"
 AUTOMATION = (".github/workflows", ".github/raymond")
 REMOVED_TELEMETRY = (
+    "apps/mobile/src/features/observability/ConnectionTracesSwitch.tsx",
     "apps/server/src/telemetry/DelegatedTaskAnalytics.ts",
     "apps/server/src/telemetry/Identify.test.ts",
     "apps/web/src/lib/telemetryFleet.ts",
