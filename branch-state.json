@@ -1,9 +1,9 @@
 {
-  "version": "0.1.18-nightly.20261219.6465-raymond-branch-0.4",
-  "versionCode": 219831843,
-  "officialVersion": "0.1.18-nightly.20261219.6465",
-  "branchVersion": "0.4",
-  "branchCommit": "5e7144d8e9650f9da7ca520e16c63df3463e5be1",
-  "upstreamCommit": "a8462e77ff5899fe2606f53bb0723aa4a5eea732",
-  "source": "2458080ecc8335f75ca82315dccdbf306ed1f02c"
+  "version": "0.1.18-nightly.20261224.6720-raymond-branch-0.5",
+  "versionCode": 220260430,
+  "officialVersion": "0.1.18-nightly.20261224.6720",
+  "branchVersion": "0.5",
+  "branchCommit": "a2293e32ca3d46a9e7d6315d7cea9c9e11aa822a",
+  "upstreamCommit": "283517ffbe88f7964d4072c8bc0aace2c5a407a1",
+  "source": "0e18478231e0227aa80cf01faab3df7e954f41e7"
 }
