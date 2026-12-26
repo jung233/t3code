@@ -190,7 +190,15 @@ export type SupervisorConnectionPhase =
   | "connected"
   | "blocked";
 
-export type ConnectionAttemptStage = "preparing" | "opening" | "synchronizing";
+export type ConnectionAttemptStage =
+  | "preparing"
+  | "tunnel"
+  | "tunnel-login"
+  | "tunnel-ready"
+  | "tunnel-opening"
+  | "tunnel-synchronizing"
+  | "opening"
+  | "synchronizing";
 
 export interface SupervisorConnectionState {
   readonly desired: boolean;

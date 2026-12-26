@@ -2,12 +2,13 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
@@ -117,9 +118,11 @@ function DocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
+  readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
   const { uri, name } = props.source;
+  const [showPdf, setShowPdf] = useState(false);
   const onRequestClose = useEffectEvent(props.onRequestClose);
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
@@ -131,28 +134,39 @@ function DocumentPreview(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
   useEffect(() => {
+    if (showPdf) return;
     const controller = new AbortController();
     const input = {
       uri,
       attachment: {
         name: name ?? "Document",
         mimeType:
-          props.source.mimeType ??
-          (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
+          props.source.kind === "pdf"
+            ? "application/pdf"
+            : (systemDocumentMimeType(name ?? "") ??
+              props.source.mimeType ??
+              "application/octet-stream"),
       },
       signal: controller.signal,
       webLink: props.source.webLink,
     };
-    const opened = openAttachmentInViewer(input);
-    void opened
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) onOpenError(error);
-      })
-      .finally(() => {
+    void openAttachmentInViewer(input).then(
+      () => {
         if (!controller.signal.aborted) onRequestClose();
-      });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (props.source.kind === "pdf") {
+          setShowPdf(true);
+          return;
+        }
+        onOpenError(error);
+        onRequestClose();
+      },
+    );
     return () => controller.abort();
-  }, [uri, name, props.source.mimeType, props.source.kind, props.source.webLink]);
+  }, [uri, name, props.source.mimeType, props.source.kind, props.source.webLink, showPdf]);
+  if (showPdf) return <PdfDocumentPreview {...props} />;
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">
@@ -233,7 +247,6 @@ function ImagePreview(props: ImagePreviewProps) {
 
 function AndroidFilePreview(props: FilePreviewViewerProps) {
   const { source } = props;
-  if (source.kind === "pdf") return <PdfDocumentPreview {...props} source={source} />;
   if (source.kind !== "image") return <DocumentPreview {...props} source={source} />;
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);

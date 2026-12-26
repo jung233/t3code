@@ -52,8 +52,7 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareT3Versions, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -509,9 +508,11 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
+  const branchVersion = /^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch-\d+\.\d+$/;
+  const branchBuild = branchVersion.test(environment.appVersion) || environment.appVersion.endsWith("-raymond-branch");
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
-    (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
+    (feed) => feed.provider === "github" && feed.owner === "jung233" && feed.repo === "t3code",
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
@@ -559,10 +560,11 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
+        if (branchBuild && !branchVersion.test(version)) return false;
         if (desktopUpdateChannelOf(version) !== state.channel) return false;
-        if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
+        if (Option.isSome(floor) && compareT3Versions(version, floor.value) < 0) return false;
         // Manual checks follow the saved track without a reinstall or a downgrade.
-        if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
+        if (manualInstall) return compareT3Versions(version, environment.appVersion) > 0;
         return (
           Option.isSome(floor) || desktopUpdateChannelOf(environment.appVersion) === state.channel
         );
@@ -636,7 +638,7 @@ export const make = Effect.gen(function* () {
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
-    const allowsPrerelease = channel === "nightly";
+    const allowsPrerelease = branchBuild || channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
     // An older build can lack migrations this one ran. Only checks for a track switch may offer
@@ -846,7 +848,7 @@ export const make = Effect.gen(function* () {
         minimumVersion !== undefined &&
         (state.status !== "available" ||
           state.availableVersion === null ||
-          compareSemverVersions(state.availableVersion, minimumVersion) < 0)
+          compareT3Versions(state.availableVersion, minimumVersion) < 0)
       ) {
         yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
         return { accepted: true, completed: false };
@@ -865,7 +867,7 @@ export const make = Effect.gen(function* () {
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
       yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+        branchBuild || isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
       yield* logUpdaterInfo("downloading update");
       yield* electronUpdater.downloadUpdate;
@@ -1375,7 +1377,7 @@ export const make = Effect.gen(function* () {
           // A lagging mirror can offer a build newer than the app but older than its download.
           if (
             state.downloadedVersion !== null &&
-            compareSemverVersions(info.version, state.downloadedVersion) < 0
+            compareT3Versions(info.version, state.downloadedVersion) < 0
           ) {
             yield* setState(yield* noOfferState(state, yield* currentIsoTimestamp));
             return;

@@ -1,0 +1,137 @@
+name: Verify published desktop and Android upgrades
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Published baseline version without the leading v
+        required: true
+      target:
+        description: Published target version on the same channel
+        required: true
+permissions:
+  contents: read
+jobs:
+  android:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BASE: ${{ inputs.base }}
+      TARGET: ${{ inputs.target }}
+    steps:
+      - name: Verify the published APKs and the Android feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: jung233/t3code
+        run: |
+          set -euo pipefail
+          for v in "$BASE" "$TARGET"; do
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]{8}\.[0-9]+)?-raymond-branch(-[0-9]+\.[0-9]+)?$ ]]
+          done
+          track=latest
+          if [[ "$TARGET" == *-nightly.* ]]; then track=nightly; fi
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/android-$track.json?run=$GITHUB_RUN_ID" > manifest.json
+          jq -e --arg version "$TARGET" '.version == $version' manifest.json
+          fetch() {
+            local tag="$1" version="$2" sha="$3"
+            local apk="T3-Code-$version-android-arm64-v8a.apk"
+            gh release download "$tag" --pattern "$apk"
+            echo "$sha  $apk" | sha256sum -c -
+          }
+          fetch v0.1.17-nightly.20261218.2-233 2.6.2-233 c79b028e336e43241ab231d0488d82053251fb02461a95c740f04266f3361833
+          digest=$(gh release view "v$BASE" --json assets --jq '.assets[] | select(.name | endswith(".apk")) | .digest')
+          fetch "v$BASE" "$BASE" "${digest#sha256:}"
+          fetch "v$TARGET" "$TARGET" "$(jq -r .sha256 manifest.json)"
+          test "$(stat -c %s "T3-Code-$TARGET-android-arm64-v8a.apk")" = "$(jq -r .size manifest.json)"
+      - name: Install 233 and both signed branch releases over the existing Android package
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-34;google_apis;x86_64"
+          "$tools/sdkmanager" "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log"
+          echo no | "$tools/avdmanager" create avd --name updatecheck --package "$image" --device pixel_6 --force
+          ini="$(find "$ANDROID_AVD_HOME" "$HOME" -name updatecheck.ini -type f -print -quit)"
+          test -n "$ini"
+          export ANDROID_AVD_HOME="$(dirname "$ini")"
+          adb start-server
+          emulator -avd updatecheck -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
+          identity=""
+          for v in 2.6.2-233 "$BASE" "$TARGET"; do
+            adb install -r "T3-Code-$v-android-arm64-v8a.apk"
+            adb shell dumpsys package com.t3tools.t3code > package.txt
+            grep -F "versionName=$v" package.txt
+            current=$(grep -m 1 'firstInstallTime=' package.txt)
+            if [ -z "$identity" ]; then identity="$current"; fi
+            test "$current" = "$identity"
+          done
+          grep -F "versionCode=$(jq -r .versionCode manifest.json) " package.txt
+          echo "Verified the Android package identity, signed in-place upgrades and current feed."
+
+  upgrade:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      T3CODE_CHECK_BRANCH_BASE: ${{ inputs.base }}
+      T3CODE_CHECK_BRANCH_UPGRADE: ${{ inputs.target }}
+      DO_NOT_TRACK: "1"
+    steps:
+      - name: Enable deep checkout paths
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+      - name: Verify release identity and install the baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $from = $env:T3CODE_CHECK_BRANCH_BASE
+          $to = $env:T3CODE_CHECK_BRANCH_UPGRADE
+          foreach ($v in @($from,$to)) {
+            if ($v -notmatch '^\d+\.\d+\.\d+(-nightly\.\d{8}\.\d+)?-raymond-branch(-\d+\.\d+)?$') { throw "Invalid version" }
+          }
+          if ($from.Contains("-nightly.") -ne $to.Contains("-nightly.") -or $from -eq $to) { throw "Choose two versions of one track" }
+          $file = "T3-Code-$from-x64.exe"
+          $assets = (gh release view "v$from" --json assets | ConvertFrom-Json).assets
+          $digest = ($assets | Where-Object name -eq $file).digest
+          if ($digest -notmatch '^sha256:[a-f0-9]{64}$') { throw "Missing GitHub signature digest" }
+          gh release download "v$from" -p $file -D $env:RUNNER_TEMP
+          $exe = Join-Path $env:RUNNER_TEMP $file
+          if (("sha256:" + (Get-FileHash $exe -Algorithm SHA256).Hash) -ne $digest) { throw "Bad checksum" }
+          Remove-Item Env:GH_TOKEN
+          $install = Start-Process -FilePath $exe -ArgumentList @("/S","/currentuser") -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Baseline installation failed" }
+      - name: Check, download and install through the packaged app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = if ($env:T3CODE_CHECK_BRANCH_BASE.Contains("-nightly.")) { "T3 Code (Nightly).exe" } else { "T3 Code.exe" }
+          $exe = Join-Path $env:LOCALAPPDATA "Programs\t3code\$name"
+          node --experimental-strip-types scripts/smoke-desktop-app.ts --executable $exe
+          if ($LASTEXITCODE) { throw "Packaged update failed" }
+          $reg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\e9197887-efb3-55e0-985e-d6d3b5dd594a"
+          foreach ($tick in 1..120) {
+            $version = (Get-ItemProperty -LiteralPath $reg -ErrorAction SilentlyContinue).DisplayVersion
+            if ($version -eq $env:T3CODE_CHECK_BRANCH_UPGRADE -and (Test-Path -LiteralPath $exe)) {
+              Write-Host "Verified installed version $version at $exe"
+              exit 0
+            }
+            Start-Sleep -Seconds 2
+          }
+          throw "Upgrade did not register the requested version. Observed $version"

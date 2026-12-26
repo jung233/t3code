@@ -4,14 +4,16 @@
   </a>
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">T3 Code · raymond-branch</h1>
+
+<p align="center"><a href="https://github.com/jung233/t3code/releases">Windows x64 EXE · Android ARM64 APK</a> · <a href="./docs/user/embedded-tailscale-233.md">升级与手机接入指南</a></p>
 
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
+  <a href="https://github.com/jung233/t3code/releases"><strong>Branch releases</strong></a> ·
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
+  <a href="https://github.com/jung233/t3code/releases">Android</a> ·
   <a href="https://app.t3.codes">Web</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
@@ -27,6 +29,48 @@ T3 Code runs the coding agents on your machine and gives them one fast interface
 
 It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
+## The difference
+
+[Raymond releases](https://github.com/jung233/t3code/releases) keep the full official version and add an independent branch version. In `0.1.17-nightly.20261218.6399-raymond-branch-0.1`, `0.1.17-nightly.20261218.6399` is the official Nightly and `0.1` is the branch revision. Upstream releases change the first part. New branch features and fixes advance the second.
+
+### Private connections
+
+- **Embedded Tailscale on Windows.** Sign in with an app-specific node and share only T3 Code.
+- **Embedded Tailscale on Android.** Pair by QR code and route approved hosts and ports through the app’s private node.
+- **Private HTML previews on Android.** Open inline and full-screen conversation pages over the paired connection. Retry requests a fresh link from the current host.
+- **Reuse system Tailscale.** Use the PC’s signed-in service and a private TLS certificate pinned by the phone. This works with Tailscale HTTPS certificates turned off.
+- **Device access.** Match the eight-character device code, approve each phone and revoke its live sessions from the PC.
+- ~~Share a desktop over Tailscale HTTPS Serve.~~ [Upstream supports Serve](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/desktop/src/backend/tailscaleEndpointProvider.ts).
+- **Protect existing routes.** Preserve another app’s saved Serve route even while its local server is asleep.
+- ~~Probe mobile connections on return to the foreground.~~ [Upstream handles app wakeups](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/mobile/src/connection/app-state-wakeups.ts).
+- **Recover private connections.** Restore the saved node and session after a cold start or suspension, refresh changed network routes and retry stalled connections.
+- **Connect the tunnel first.** Android waits for a Tailscale Ping reply over a direct or relayed path before opening T3. Pairing and reconnect screens show the tunnel and T3 stages separately.
+- **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
+- **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
+
+### Conversation
+
+- **Context window.** Hover over or tap the ring beside the model to see the percentage used and the token count against the context limit.
+- **Reply speed.** See the time to the first visible reply and output tokens per second (TPS). An ≈ marks an estimate from the streamed reply. The app uses the provider’s turn counts when available.
+
+### Open links and documents
+
+- **Web links.** Open links from chat in the system browser on Windows and Android. Windows also honors the integrated browser preference.
+- **Windows documents.** Open Word, Excel, PowerPoint, PDF, WPS and OpenDocument files in their associated apps from chat, the file tree, search and terminal links. Shift-click a document in chat or choose **Open preview** to view it in T3 Code.
+- **Remote files and attachments.** Open a local copy on the viewing device. Use **Save As** to keep edits to a downloaded copy.
+- **Android documents.** Tap an attachment or a workspace document to use the phone’s viewer. PDFs fall back to the built-in reader when a viewer is unavailable.
+
+### Privacy and updates
+
+- **Local diagnostics.** Product analytics, device identification, relay trace uploads, mobile crash reporting and automatic agent feedback are disabled. The app also skips the GitHub star prompt and message counter.
+- **Windows upgrades.** Keep the Nightly installation, projects, settings, conversations and WSL integration. The built-in updater reads this fork’s releases.
+- **Mixed installations.** Official and Raymond hosts compare the full upstream version, including the Nightly date and build number. Two Raymond hosts also compare the branch revision.
+- **Sleeping displays on Windows.** Keep thread alerts and sounds pending until the display wakes, or allow immediate delivery in **Settings → General → Notifications**.
+- **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
+- **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. Every release uses the newest published official Nightly. The daily check skips intermediate builds. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
+
+[Upgrade and pairing guide / 升级与手机接入指南](docs/user/embedded-tailscale-233.md)
+
 ## What you get
 
 - **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
@@ -37,7 +81,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
-## Install
+## Upstream installation options
 
 ### Desktop app
 

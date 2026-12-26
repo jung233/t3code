@@ -318,8 +318,7 @@ function WebSearchResultLink(props: {
             preference: linkTargetPreference,
             canOpenInApp: canOpenLinksInApp(props.threadRef),
           }) !== "app" &&
-          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
-          !(isElectron && event.altKey)
+          !isElectron
         ) {
           return;
         }
