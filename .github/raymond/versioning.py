@@ -1,10 +1,10 @@
-"""Keep the official release name intact and count published fork revisions independently."""
+"""Track official Nightly builds and count published fork revisions independently."""
 import datetime as dt
 import re
 
 INITIAL_REVISION = "0.1"
 FIRST_NIGHTLY = "2026-12-18T01:50:19Z"
-OFFICIAL = re.compile(r"v\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?")
+OFFICIAL = re.compile(r"v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+")
 RELEASE = re.compile(rf"(?P<official>{OFFICIAL.pattern})-raymond-branch-(?P<revision>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))")
 
 def release_history(fetch_page, *, upstream=False):

@@ -1,5 +1,6 @@
 """Exercise release preparation against temporary official and fork Git repositories."""
 from contextlib import chdir
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -14,6 +15,20 @@ TAG = "v0.1.17-nightly.20261218.6418"
 BRANCH_TAG = TAG + "-raymond-branch-0.1"
 SOURCE_MAP = "infra/relay/src/mobileTelemetry/sourceMap.ts"
 TASK_ANALYTICS = "apps/server/src/telemetry/DelegatedTaskAnalytics.ts"
+
+
+class ReleaseFeed(unittest.TestCase):
+    def test_reconcile_uses_only_the_nightly_feed(self):
+        releases = [
+            {"tag_name": BRANCH_TAG, "published_at": "2026-12-18T02:00:00Z", "id": 1},
+            {"tag_name": "v0.1.18-raymond-branch-0.1", "published_at": "2026-12-18T03:00:00Z", "id": 2},
+        ]
+        state = {"version": BRANCH_TAG[1:], "branchCommit": "a" * 40}
+        names = ["branch-state.json", "desktop/nightly.yml", "nightly.yml", "android-nightly.json",
+                 "server-nightly.json", f"versions/{state['version']}.json"]
+        with patch.object(prepare, "git", side_effect=["ref", "", "\n".join(names), json.dumps(state)]):
+            self.assertEqual(prepare.reconcile_feeds(releases), state)
+        self.assertIsNone(prepare.reconcile_feeds(releases[1:]))
 
 
 class ReleaseSource(unittest.TestCase):
@@ -102,11 +117,14 @@ class ReleaseSource(unittest.TestCase):
         merged = git("commit-tree", git("write-tree"), "-p", tagged, "-p", self.later,
                      "-m", f"chore(sync): merge {upstream.OFFICIAL}@{self.later}")
         git("switch", "--detach", merged)
-        tip = self.commit({".github/raymond/version.txt": "current automation"})
+        tip = self.commit({".github/raymond/version.txt": "current automation",
+                           "README.md": "Nightly release", "AGENTS.md": "Nightly policy"})
         git("push", "-q", "origin", "HEAD:" + upstream.BRANCH)
         source, branch = self.build()
         self.assertEqual(branch, tip)
         self.assertEqual(git("show", source + ":.github/raymond/version.txt"), "current automation")
+        self.assertEqual(git("show", source + ":README.md"), "Nightly release")
+        self.assertEqual(git("show", source + ":AGENTS.md"), "Nightly policy")
         self.assertEqual(git("show", branch + ":official.txt"), "fork adapted to later API")
 
     def test_fork_edits_after_a_newer_sync_reach_the_release(self):

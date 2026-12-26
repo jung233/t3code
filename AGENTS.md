@@ -8,7 +8,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 Use `<official version>-raymond-branch-<branch version>` for the app, GitHub Release, EXE, APK and update feeds. The Git tag adds a leading `v`. In `T3 Code 0.1.17-nightly.20261218.6399-raymond-branch-0.1`, the complete official Nightly version is `0.1.17-nightly.20261218.6399` and the branch version is `0.1`.
 
-- Sync official main every 12 hours. Check official releases daily at 00:17 UTC. Select the most recently published Nightly or stable release across both channels, keep its full tag and skip all intermediate releases.
+- Sync official main every 12 hours. Check official Nightly releases daily at 00:17 UTC. Scheduled, manual and push-triggered releases use only the newest published official Nightly and keep its full tag.
 - Resolve the official tag to its commit. Merge that commit into `meshdesk` before building when the regular sync is behind. Build from the exact tag plus the fork changes. Verify the tag and the merged commit again before publication.
 - Advance the branch version once per published batch of fork product changes, starting with `0.1`, then `0.2`, `0.3` and so on. A fork-only release keeps the latest official version. An upstream-only release keeps the branch version. Changes to both parts advance both together.
 - Compare the full upstream version first, including the Nightly date and build. For equal upstream versions, compare the numeric branch revision only when both installations are Raymond builds. Send official hosts the upstream version as their update target.

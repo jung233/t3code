@@ -62,7 +62,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Mixed installations.** Official and Raymond hosts compare the full upstream version, including the Nightly date and build number. Two Raymond hosts also compare the branch revision.
 - **Sleeping displays on Windows.** Keep thread alerts and sounds pending until the display wakes, or allow immediate delivery in **Settings → General → Notifications**.
 - **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
-- **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. The daily release check selects the newest published Nightly or stable version and skips intermediate releases. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
+- **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. Every release uses the newest published official Nightly. The daily check skips intermediate builds. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
 
 [Upgrade and pairing guide / 升级与手机接入指南](docs/user/embedded-tailscale-233.md)
 

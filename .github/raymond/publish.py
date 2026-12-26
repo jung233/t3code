@@ -51,9 +51,9 @@ def publish():
     source, upstream = os.environ["SOURCE"], os.environ["UPSTREAM"]
     track, code = os.environ["TRACK"], int(os.environ["CODE"])
     parts = RELEASE.fullmatch("v" + version)
-    assert parts
+    if not parts or track != "nightly":
+        raise ValueError("Expected a Raymond Nightly version and the nightly update channel")
     branch_commit = os.environ["BRANCH_COMMIT"]
-    assert track == ("nightly" if "-nightly." in version else "latest")
     assert all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (source, upstream, branch_commit))
     tag = "v" + version
     repo = "jung233/t3code"
@@ -110,8 +110,7 @@ def publish():
     )
     if not existing:
         run("gh", "release", "create", tag, "--verify-tag", "--target", source, "--draft",
-            "--title", "T3 Code " + version, "--notes", notes,
-            *([] if track == "latest" else ["--prerelease"]))
+            "--title", "T3 Code " + version, "--notes", notes, "--prerelease")
     if not existing or existing["draft"]:
         run("gh", "release", "upload", tag, *map(str, sorted(folder.iterdir())), "--clobber")
     release = json.loads(run("gh", "release", "view", tag, "--json", "assets,isDraft,url"))
@@ -121,8 +120,7 @@ def publish():
             raise RuntimeError("GitHub digest mismatch for " + name)
     if release["isDraft"]:
         verify_publication(parts["official"], source, upstream, branch_commit)
-        run("gh", "release", "edit", tag, "--draft=false",
-            "--latest=" + ("true" if track == "latest" else "false"))
+        run("gh", "release", "edit", tag, "--draft=false", "--latest=false")
     update_feed(feed_files(track, files, version), version)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(f"Published [{tag}]({release['url']}) and {track} update metadata.", file=summary)

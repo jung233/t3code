@@ -1,8 +1,8 @@
 name: Raymond branch releases
-# Preserve the complete official Nightly or stable version in every tag.
+# Preserve the complete official Nightly version in every tag.
 # The branch starts at 0.1. Fork product releases advance its second number.
 # Official syncs and rebuilds keep the current branch revision.
-# Each daily check selects the newest published official release and skips earlier ones.
+# Every trigger selects the newest published official Nightly.
 # Merge its exact tag commit into meshdesk before building and verify it again at publication.
 # Example: v0.1.17-nightly.20261218.6399-raymond-branch-0.1
 on:
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    name: Select the latest official release and verify its merge
+    name: Select the latest official Nightly and verify its merge
     concurrency:
       group: raymond-upstream-main
       cancel-in-progress: false
@@ -165,7 +165,6 @@ jobs:
     needs: prepare
     env:
       DESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
-      TRACK: ${{ needs.prepare.outputs.channel }}
     name: Build the shared app bundle and matching WSL runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -225,9 +224,7 @@ jobs:
       - name: Build the matching Linux x64 runtime for Windows Subsystem for Linux
         run: |
           command -v patchelf || (sudo apt-get update && sudo apt-get install -y patchelf)
-          brand=production
-          if [ "$TRACK" = nightly ]; then brand=nightly; fi
-          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
+          node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
           node apps/server/scripts/cli.ts build-exe --verbose
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p "$RUNNER_TEMP/monitor/linux-x64"
@@ -245,7 +242,6 @@ jobs:
     needs: [prepare, core, bundle]
     env:
       DESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
-      TRACK: ${{ needs.prepare.outputs.channel }}
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
@@ -314,7 +310,7 @@ jobs:
         env:
           T3CODE_VERIFY_EMBEDDED: "1"
         run: |
-          $name = if ($env:TRACK -eq 'nightly') { "T3 Code (Nightly).exe" } else { "T3 Code.exe" }
+          $name = "T3 Code (Nightly).exe"
           node --experimental-strip-types scripts/smoke-desktop-app.ts --executable "$env:LOCALAPPDATA\Programs\t3code\$name"
 
       - name: Upload Windows installer

@@ -14,6 +14,7 @@ from versioning import RELEASE, feed_files, plan, product_path, release_history
 
 repo = "jung233/t3code"
 upstream = upstream_git.OFFICIAL
+RELEASE_DOCS = ("AGENTS.md", "README.md")
 
 def read(*cmd):
     return sp.check_output(cmd, text=True).strip()
@@ -29,33 +30,25 @@ def output(**values):
 
 def reconcile_feeds(releases):
     """Recover a published release interrupted between publication and its feed commit."""
-    newest = {}
-    for release in sorted(releases, key=lambda r: r["published_at"] or ""):
-        tag = release["tag_name"]
-        if RELEASE.fullmatch(tag):
-            newest["nightly" if "-nightly." in tag else "latest"] = release
-    if not newest:
+    release = max(
+        (r for r in releases if r["published_at"] and RELEASE.fullmatch(r["tag_name"])),
+        key=lambda r: (r["published_at"], r["id"]), default=None,
+    )
+    if release is None:
         return None
     indexed = set()
     state = None
-    last = max(newest.values(), key=lambda r: r["published_at"])["tag_name"]
+    tag = release["tag_name"]
+    version = tag[1:]
     branch = "refs/heads/raymond-updates"
     if git("ls-remote", "--heads", "origin", branch):
         git("fetch", "--depth=1", "--no-tags", "origin", branch)
         indexed.update(git("ls-tree", "-r", "--name-only", "FETCH_HEAD").splitlines())
         if "branch-state.json" in indexed:
             state = json.loads(git("show", "FETCH_HEAD:branch-state.json"))
-    for track, release in newest.items():
-        tag = release["tag_name"]
-        version = tag[1:]
-        marker = f"versions/{version}.json"
-        names = [track + ".yml", "android-" + track + ".json", "server-" + track + ".json"]
-        if indexed.issuperset([marker, *names, "desktop/" + names[0]]) and (
-            tag != last or (state and state["version"] == version)
-        ):
-            continue
-        if tag == last:
-            names.append("branch-state.json")
+    names = ["nightly.yml", "android-nightly.json", "server-nightly.json", "branch-state.json"]
+    required = [*names, "desktop/nightly.yml", f"versions/{version}.json"]
+    if not state or state["version"] != version or not indexed.issuperset(required):
         assets = {a["name"]: a for a in release["assets"]}
         files = {}
         with tempfile.TemporaryDirectory() as folder:
@@ -75,9 +68,8 @@ def reconcile_feeds(releases):
         apk = assets[f"T3-Code-{version}-android-arm64-v8a.apk"]
         if apk["digest"] != "sha256:" + json.loads(files[names[1]])["sha256"]:
             raise RuntimeError("Unexpected Android digest")
-        if tag == last:
-            state = json.loads(files["branch-state.json"])
-        update_feed(feed_files(track, files, version), version)
+        state = json.loads(files["branch-state.json"])
+        update_feed(feed_files("nightly", files, version), version)
         print("Restored release indexes for", version)
     if not state or not re.fullmatch("[a-f0-9]{40}", state["branchCommit"]):
         raise RuntimeError("Review the branch release state")
@@ -127,7 +119,7 @@ def next_release():
 
 def release_patch_source(source, target):
     """Use the fork's resolutions closest to the tag, retaining later fork edits."""
-    exclusions = [":(exclude)" + path for path in upstream_git.AUTOMATION]
+    exclusions = [":(exclude)" + path for path in (*upstream_git.AUTOMATION, *RELEASE_DOCS)]
     while True:
         parents = git("show", "-s", "--format=%P", source).split()
         if not parents or not upstream_git.is_ancestor(target, parents[0]):
@@ -160,7 +152,8 @@ def build_source(release, branch_tag):
         # The tag can have an older version of a deleted file than the patch base.
         present = git("ls-tree", "-r", "--name-only", patch_source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
         deleted = [path for path in upstream_git.REMOVED_TELEMETRY if path not in present]
-        excluded = (*upstream_git.AUTOMATION, *deleted)
+        docs = git("ls-tree", "--name-only", source, "--", *RELEASE_DOCS).splitlines()
+        excluded = (*upstream_git.AUTOMATION, *docs, *deleted)
         patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, patch_source,
                                  "--", ".", *(":(exclude)" + path for path in excluded)])
         git("switch", "--detach", target)
@@ -168,7 +161,7 @@ def build_source(release, branch_tag):
             git("rm", "--quiet", "--ignore-unmatch", "--", *deleted)
         if patch:
             sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
-        git("restore", "--source=" + source, "--staged", "--worktree", "--", *upstream_git.AUTOMATION)
+        git("restore", "--source=" + source, "--staged", "--worktree", "--", *upstream_git.AUTOMATION, *docs)
     upstream_git.check_privacy()
     tree = git("write-tree")
     existing = git("ls-remote", "--tags", "origin", "refs/tags/" + branch_tag)
@@ -191,9 +184,8 @@ if __name__ == "__main__":
     if selected:
         release, tag, code = selected
         version = tag[1:]
-        channel = "nightly" if "-nightly." in version else "latest"
         source = build_source(release, tag)
-        output(version=version, channel=channel, code=code, source=source)
+        output(version=version, channel="nightly", code=code, source=source)
         print("Preparing", version, "at", source)
     else:
         print("No new release needed. Earlier official releases stay skipped.")

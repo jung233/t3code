@@ -35,13 +35,18 @@ class Versioning(unittest.TestCase):
         self.assertEqual(plan(releases, [ONE, chosen], STATE, True)[1],
                          LATEST + "-raymond-branch-0.2")
 
-    def test_mixed_channels_drafts_and_ties(self):
-        stable = dict(release("v0.1.18", 3), id=4)
-        releases = [stable, release(LATEST, 3), dict(release("v0.1.19", 5), draft=True),
-                    dict(release("v0.1.20", 6), published_at=None), release("v1.0.0-preview", 7)]
-        self.assertEqual(plan(releases, [ONE], STATE, False)[0], stable)
-        self.assertIsNone(plan(releases, ["v0.1.18-raymond-branch-0.1"], STATE, False))
-        self.assertIsNone(plan(releases[2:], [], None, False))
+    def test_only_published_nightlies_qualify_for_every_release(self):
+        stable = release("v0.1.18", 4)
+        skipped = [stable, dict(release(NEXT, 5), draft=True),
+                   dict(release(NEXT, 6), published_at=None), release("v1.0.0-preview", 7)]
+        nightly = release(LATEST, 3)
+        releases = [*skipped, nightly]
+        self.assertEqual(plan(releases, [ONE], STATE, False)[0], nightly)
+        self.assertEqual(plan(releases, [ONE], STATE, True)[1], LATEST + "-raymond-branch-0.2")
+        self.assertIsNone(plan(releases, [LATEST + "-raymond-branch-0.1"], STATE, False))
+        self.assertIsNone(plan(skipped, [], None, False))
+        self.assertIsNone(plan(skipped, [ONE], STATE, True))
+        self.assertIsNone(RELEASE.fullmatch("v0.1.18-raymond-branch-0.1"))
 
     def test_first(self):
         self.assertEqual(plan([release(BASE)], [], None, True)[1], ONE)
@@ -50,7 +55,7 @@ class Versioning(unittest.TestCase):
     def test_upstream_only(self):
         result = plan([release(NEXT, 2), release(BASE)], [ONE], STATE, False)
         self.assertEqual(result[1], NEXT + "-raymond-branch-0.1")
-        self.assertEqual(plan([release("v0.1.18", 2)], [ONE], STATE, False)[1], "v0.1.18-raymond-branch-0.1")
+        self.assertIsNone(plan([release("v0.1.18", 2)], [ONE], STATE, False))
     def test_fork_only(self):
         state = dict(STATE, versionCode=500000000)
         _, tag, code = plan([release(BASE)], [ONE], state, True)
