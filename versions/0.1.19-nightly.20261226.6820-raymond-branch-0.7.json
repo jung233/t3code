@@ -1,0 +1,6 @@
+{
+  "version": "0.1.19-nightly.20261226.6820-raymond-branch-0.7",
+  "t3code": {
+    "databaseMigration": 186
+  }
+}
