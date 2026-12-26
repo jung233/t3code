@@ -28,7 +28,7 @@ jobs:
       - id: deps
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/mobile...
       - name: Check private connections, updates and local diagnostics
         run: |
           result=0
@@ -36,7 +36,8 @@ jobs:
           (cd packages/client-runtime && vp test run src/authorization/remote.test.ts src/connection/tunnel.test.ts src/connection/presentation.test.ts) || result=1
           (cd apps/server && vp test run src/cloud/npmRelease.test.ts src/cloud/relayTracing.test.ts src/telemetry/AnalyticsService.test.ts) || result=1
           (cd apps/desktop && vp test run src/ipc/methods/openDocument.test.ts src/window/WindowsDisplayPower.test.ts) || result=1
-          (cd apps/web && vp test run src/lib/runtime.test.ts src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts src/components/settings/ConnectionsSettings.logic.test.ts) || result=1
+          (cd apps/mobile && T3_MOBILE_TEST_PLATFORM=android vp test run src/features/threads/HtmlRenderWebView.test.tsx src/lib/markdownMedia.test.ts src/connection/mesh-recovery-policy.test.ts) || result=1
+          (cd apps/web && vp test run src/connection/platform.test.ts src/components/files/ProjectFilePicker.logic.test.ts src/lib/runtime.test.ts src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts src/components/settings/ConnectionsSettings.logic.test.ts) || result=1
           exit "$result"
       - name: Check system document handling in chat and the file tree
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
@@ -49,11 +50,19 @@ jobs:
     if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+      GIT_HTTP_LOW_SPEED_TIME: "120"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: meshdesk
-          fetch-depth: 0
+          fetch-depth: 1
+      - name: Fetch meshdesk history for the merge base
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin refs/heads/meshdesk
+          fi
       - name: Check merge conflicts and release source selection
         run: python3 -m unittest discover -s .github/raymond -p 'test_upstream.py' -v
       - name: Merge official main and retain the fork's automation
