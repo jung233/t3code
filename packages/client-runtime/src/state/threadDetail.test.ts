@@ -6,6 +6,9 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -36,6 +39,7 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { deriveThreadStructureRuntime } from "./threadExecution.ts";
+import { selectComposerContext } from "./composerUsage.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
 
@@ -626,6 +630,136 @@ describe("derived thread state through a streamed message", () => {
     threadId: v2ThreadId,
     occurredAt: later,
     payload: message,
+  });
+
+  it("measures the active reply independently of context, queued work and child turns", () => {
+    const providerThreadId = ProviderThreadId.make("active");
+    const providerTurnId = ProviderTurnId.make("turn");
+    const attemptId = RunAttemptId.make("attempt");
+    const nodeId = NodeId.make("root");
+    const run = {
+      ...queuedRun,
+      id: runId,
+      status: "running" as const,
+      ordinal: 1,
+      startedAt: v2Now,
+      activeAttemptId: attemptId,
+      providerThreadId,
+    };
+    const turn = {
+      id: providerTurnId,
+      nodeId,
+      providerThreadId,
+      runAttemptId: attemptId,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "running" as const,
+      startedAt: v2Now,
+      completedAt: null,
+      tokenUsage: {
+        usedTokens: 249_000,
+        maxTokens: 502_000,
+        outputTokens: 12345,
+        updatedAt: DateTime.formatIso(later),
+      },
+    };
+    const child = { ...turn, id: ProviderTurnId.make("child"), runAttemptId: null, ordinal: 2 };
+    const reply = {
+      ...assistant,
+      providerThreadId,
+      providerTurnId,
+      startedAt: later,
+      updatedAt: later,
+    };
+    const projection: OrchestrationV2ThreadProjection = {
+      ...withItem(reply),
+      thread: { ...initial.thread, activeProviderThreadId: providerThreadId },
+      runs: [run, queuedRun],
+      attempts: [
+        {
+          id: attemptId,
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: nodeId,
+          providerInstanceId: run.providerInstanceId,
+          providerThreadId,
+          providerTurnId,
+          reason: "initial",
+          status: "running",
+          startedAt: v2Now,
+          completedAt: null,
+        },
+      ],
+      providerTurns: [turn, child],
+      turnItems: [
+        { ...reply, id: TurnItemId.make("notice"), delivery: "async", startedAt: v2Now },
+        {
+          ...reply,
+          id: TurnItemId.make("child-response"),
+          providerTurnId: child.id,
+          startedAt: v2Now,
+        },
+        reply,
+      ],
+    };
+    const state = (value: OrchestrationV2ThreadProjection) =>
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(value) });
+    const stateAtom = Atom.make(state(projection));
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const speed = details.replySpeedAtom(ref);
+    const registry = AtomRegistry.make();
+    registry.mount(speed);
+    expect(selectComposerContext(projection)).toEqual({
+      percent: 50,
+      usedTokens: 249_000,
+      maxTokens: 502_000,
+    });
+    expect(registry.get(speed)).toMatchObject({ firstTextMs: 1000, tps: null });
+    const completedAt = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
+    const live = replaceItem(projection, {
+      ...reply,
+      text: "一".repeat(41),
+      updatedAt: completedAt,
+    });
+    registry.set(stateAtom, state(live));
+    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 20, estimated: true });
+    const done: OrchestrationV2ThreadProjection = {
+      ...replaceItem(live, {
+        ...reply,
+        text: "一".repeat(41),
+        updatedAt: completedAt,
+        completedAt,
+        status: "completed",
+        streaming: false,
+      }),
+      providerTurns: [
+        {
+          ...turn,
+          status: "completed",
+          completedAt: DateTime.makeUnsafe("2026-06-20T00:00:08.000Z"),
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: true,
+            inputTokens: 700,
+            outputTokens: 91,
+            reasoningTokens: 30,
+          },
+        },
+        child,
+      ],
+    };
+    registry.set(stateAtom, state(done));
+    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 30, estimated: false });
+    registry.set(stateAtom, state({ ...done, runs: [{ ...run, status: "rolled_back" }] }));
+    expect(registry.get(speed)).toBeNull();
+    registry.set(stateAtom, state(replaceItem(projection, { ...reply, text: " " })));
+    expect(registry.get(speed)).toBeNull();
+    registry.set(stateAtom, state(live));
+    expect(registry.get(speed)).toMatchObject({ firstTextMs: 3000, tps: null });
+    registry.set(stateAtom, state(done));
+    expect(registry.get(speed)).toMatchObject({ firstTextMs: 3000, tps: null });
+    registry.dispose();
   });
 
   it("keeps the queue workflow through streamed text and follows a queued message edit", () => {

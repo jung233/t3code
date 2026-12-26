@@ -1024,10 +1024,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const hostId = readHostEnvironmentId();
       const path = file.file ? resolveLocalFilePath(file.file, bridge.getPathForFile) : null;
       if (hostId && path && systemDocumentMimeType(path)) {
-        void bridge.openDocument({ kind: "local", environmentId: EnvironmentId.make(hostId), path })
-          .then((opened) => {
-            if (!opened) setPreviewFileId(fileId);
-          }, () => setPreviewFileId(fileId));
+        void bridge
+          .openDocument({ kind: "local", environmentId: EnvironmentId.make(hostId), path })
+          .then(
+            (opened) => {
+              if (!opened) setPreviewFileId(fileId);
+            },
+            () => setPreviewFileId(fileId),
+          );
         return;
       }
       if (file.uploadedAttachmentId && file.uploadEnvironmentId === environmentId) {
@@ -5572,7 +5576,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    className="@container/composer-tools relative flex min-w-0 flex-1 items-center justify-end gap-0.5"
                   >
                     {composerControls}
                   </div>
@@ -5633,7 +5637,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <div className="h-8">
                 <div
                   ref={setInlineRestingControlsHost}
-                  className="absolute bottom-2 inset-x-4 min-w-0"
+                  className="@container/composer-tools absolute bottom-2 inset-x-4 min-w-0"
                 >
                   <div
                     ref={attachRestingComposerControls}

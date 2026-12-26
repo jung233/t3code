@@ -5651,6 +5651,7 @@
   "f70dcd91536eb023": "Okno kontekstu",
   "000eb0d8ff801e9b": "Kontekst",
   "0f31682a17c49180": [["used"], "% w użyciu"],
+  "600fde3f5cea37e5": ["Pierwszy token ", ["time"]],
   "dd447f5d45485234": [["usedTokens"], " tokenów w użyciu"],
   "a082cfba804653ff": ["Kontekst: ", ["used"], "% w użyciu"],
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],

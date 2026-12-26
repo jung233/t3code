@@ -4648,6 +4648,7 @@
   "f70dcd91536eb023": "Context window",
   "000eb0d8ff801e9b": "Context",
   "0f31682a17c49180": [["used"], "% used"],
+  "600fde3f5cea37e5": ["First token ", ["time"]],
   "dd447f5d45485234": [["usedTokens"], " tokens used"],
   "a082cfba804653ff": ["Context: ", ["used"], "% used"],
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],

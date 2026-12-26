@@ -48,6 +48,11 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
+### Conversation
+
+- **Context window.** Hover over or tap the ring beside the model to see the percentage used and the token count against the context limit.
+- **Reply speed.** See the time to the first visible reply and output tokens per second (TPS). An ≈ marks an estimate from the streamed reply. The app uses the provider’s turn counts when available.
+
 ### Open links and documents
 
 - **Web links.** Open links from chat in the system browser on Windows and Android. Windows also honors the integrated browser preference.

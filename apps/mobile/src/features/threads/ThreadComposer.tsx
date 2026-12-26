@@ -112,6 +112,9 @@ import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerContextMeter, ComposerReplySpeed } from "./ComposerUsage";
+import { selectComposerContext } from "@t3tools/client-runtime/state/composer-usage";
+import { useThreadStructureValue } from "../../state/use-thread-detail";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -339,6 +342,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const usageRef =
+    props.isDraft || props.hidden
+      ? null
+      : {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        };
+  const contextMeter = useThreadStructureValue(usageRef, selectComposerContext);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
@@ -1087,6 +1098,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {usageRef && !showsCommandMenu && !showDictationLevel ? (
+          <ComposerReplySpeed threadRef={usageRef} />
+        ) : null}
         <ComposerSurface
           animateLayout={false}
           style={{
@@ -1153,6 +1167,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {
                     minWidth:
                       compactEditor.isExpanded ||
+                      contextMeter !== null ||
                       stripAttachments.length > 0 ||
                       compactControl !== null
                         ? 0
@@ -1353,6 +1368,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {contextMeter ? (
+                    <ComposerContextMeter meter={contextMeter} theme={materialTheme} />
+                  ) : null}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton
