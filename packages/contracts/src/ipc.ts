@@ -526,6 +526,29 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+export const MeshCommand = Schema.Struct({
+  action: Schema.Literals(["status", "enable", "reuse", "disable", "login", "logout", "approve", "deny", "revoke"]),
+  id: Schema.optionalKey(Schema.String),
+});
+export type MeshCommand = typeof MeshCommand.Type;
+
+export const MeshStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  system: Schema.optionalKey(Schema.Boolean),
+  phase: Schema.String,
+  url: Schema.optionalKey(Schema.String),
+  loginUrl: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(Schema.String),
+  peers: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    code: Schema.String,
+    allowed: Schema.Boolean,
+    sessionPrefix: Schema.optionalKey(Schema.String),
+  })),
+});
+export type MeshStatus = typeof MeshStatus.Type;
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
@@ -1168,6 +1191,7 @@ export interface DesktopBridge {
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onSystemResume: (listener: () => void) => () => void;
+  onDisplayPowerChange?: (listener: (awake: boolean) => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */
@@ -1242,6 +1266,7 @@ export interface DesktopBridge {
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
+  meshCommand?: (command: MeshCommand) => Promise<MeshStatus>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;
@@ -1266,6 +1291,11 @@ export interface DesktopBridge {
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
+  openDocument?: (
+    source:
+      | { kind: "local"; environmentId: EnvironmentId; path: string }
+      | { kind: "asset"; name: string; url: string },
+  ) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;

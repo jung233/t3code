@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.jung233.t3code.devicecheck" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:testOnly="true" android:allowBackup="false" android:label="T3 Code 233 device check" />
+    <instrumentation android:name=".NetworkCheck" android:targetPackage="com.t3tools.t3code" />
+</manifest>

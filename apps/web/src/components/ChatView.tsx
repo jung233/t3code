@@ -213,6 +213,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isElectron } from "../env";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
@@ -1919,10 +1920,24 @@ export default function ChatView(props: ChatViewProps) {
   };
   const downloadFileAttachmentStable = useStableCallback(downloadFileAttachment);
   const openFileAttachment = (attachment: ChatFileAttachment) => {
-    if (activeThreadRef) {
-      useRightPanelStore.getState().openAttachment(activeThreadRef, attachment);
+    if (!activeThreadRef) return;
+    const preview = () => useRightPanelStore.getState().openAttachment(activeThreadRef, attachment);
+    const openDocument = window.desktopBridge?.openDocument;
+    const connection = readPreparedConnection(environmentId);
+    if (!openDocument || !connection || !systemDocumentMimeType(attachment.name)) {
+      preview();
       return;
     }
+    void resolveFileAttachmentUrl({
+      attachment,
+      environmentId,
+      httpBaseUrl: connection.httpBaseUrl,
+      createAssetUrl: createAttachmentAssetUrl,
+    })
+      .then((url) => openDocument({ kind: "asset", name: attachment.name, url }))
+      .then((opened) => {
+        if (!opened) preview();
+      }, preview);
   };
   const openFileAttachmentStable = useStableCallback(openFileAttachment);
   const { timelineAttachmentUrlById } = useAttachmentPreviewHandoff({

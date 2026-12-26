@@ -49,6 +49,12 @@ const writeSparseFile = (filePath: string, size: number) =>
   });
 
 it("orders exact semantic versions without treating build metadata as precedence", () => {
+  const nightly = "0.1.17-nightly.20261218.6418";
+  const branch = `${nightly}-raymond-branch-0.10`;
+  assert.equal(compareExactServiceVersions(branch, nightly), 0);
+  assert.equal(compareExactServiceVersions(nightly, branch), 0);
+  assert.equal(compareExactServiceVersions(branch, `${nightly}-raymond-branch-0.9`), 1);
+  assert.equal(compareExactServiceVersions(branch, "0.1.17-nightly.20261218.6419"), -1);
   assert.equal(compareExactServiceVersions("1.2.3", "1.2.3"), 0);
   assert.equal(compareExactServiceVersions("1.2.4", "1.2.3"), 1);
   assert.equal(compareExactServiceVersions("2.0.0-alpha.1", "2.0.0-alpha.2"), -1);

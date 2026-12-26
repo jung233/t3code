@@ -67,6 +67,9 @@ import { FindBar } from "./FindBar";
 import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
+import { parseFileUrlHref, systemDocumentMimeType } from "@t3tools/shared/fileLinks";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { useOpenSystemDocument } from "./files/useOpenSystemDocument";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
@@ -645,6 +648,13 @@ function TerminalSessionViewport({
     worktreePath ?? cwd,
   );
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
+  const openSystemDocument = useOpenSystemDocument(environmentId);
+  const openTerminalDocument = useEffectEvent(async (target: string) => {
+    const fileUrl = parseFileUrlHref(target);
+    const path = fileUrl ? safeDecodeURIComponent(fileUrl.path) : target;
+    if (!openSystemDocument || !systemDocumentMimeType(path)) return false;
+    return openSystemDocument(cwd, path).catch(() => false);
+  });
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
@@ -1282,6 +1292,7 @@ function TerminalSessionViewport({
         }
         const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
         void (async () => {
+          if (await openTerminalDocument(target)) return;
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
             return;
