@@ -117,14 +117,16 @@ class ReleaseSource(unittest.TestCase):
         merged = git("commit-tree", git("write-tree"), "-p", tagged, "-p", self.later,
                      "-m", f"chore(sync): merge {upstream.OFFICIAL}@{self.later}")
         git("switch", "--detach", merged)
-        tip = self.commit({".github/raymond/version.txt": "current automation",
-                           "README.md": "Nightly release", "AGENTS.md": "Nightly policy"})
+        self.commit({".github/raymond/version.txt": "current automation",
+                     "README.md": "Nightly release", "AGENTS.md": "Nightly policy"})
+        tip = self.commit({"apps/web/composer.ts": "new fork feature"})
         git("push", "-q", "origin", "HEAD:" + upstream.BRANCH)
         source, branch = self.build()
         self.assertEqual(branch, tip)
         self.assertEqual(git("show", source + ":.github/raymond/version.txt"), "current automation")
         self.assertEqual(git("show", source + ":README.md"), "Nightly release")
         self.assertEqual(git("show", source + ":AGENTS.md"), "Nightly policy")
+        self.assertEqual(git("show", source + ":apps/web/composer.ts"), "new fork feature")
         self.assertEqual(git("show", branch + ":official.txt"), "fork adapted to later API")
 
     def test_fork_edits_after_a_newer_sync_reach_the_release(self):

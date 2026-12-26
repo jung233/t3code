@@ -117,19 +117,27 @@ def next_release():
                                         state["upstreamCommit"], state["branchCommit"])
     return selected
 
-def release_patch_source(source, target):
-    """Use the fork's resolutions closest to the tag, retaining later fork edits."""
-    exclusions = [":(exclude)" + path for path in (*upstream_git.AUTOMATION, *RELEASE_DOCS)]
+def release_patch_ranges(source, target):
+    """Replay fork changes between syncs, keeping later main-only resolutions with main."""
+    tip = source
+    later = []
     while True:
         parents = git("show", "-s", "--format=%P", source).split()
         if not parents or not upstream_git.is_ancestor(target, parents[0]):
-            return source
+            break
         if is_upstream_sync(source, parents):
             if not upstream_git.is_ancestor(parents[1], "refs/remotes/official/main"):
-                return source
-        elif len(parents) != 1 or git("diff", "--name-only", parents[0], source, "--", ".", *exclusions):
-            return source
+                break
+            if source != tip:
+                later.append((source, tip))
+            tip = parents[0]
+        elif len(parents) != 1:
+            break
         source = parents[0]
+    base = git("merge-base", tip, "refs/remotes/official/main")
+    if upstream_git.is_ancestor(base, target):
+        base = target
+    return [(base, tip), *reversed(later)]
 
 def build_source(release, branch_tag):
     # The merge base separates the fork changes from commits newer than the release.
@@ -142,25 +150,23 @@ def build_source(release, branch_tag):
     if re.fullmatch("[a-f0-9]{40}", expected) and expected != target:
         raise RuntimeError(f"Official release {tag} and its tag point to different commits")
     source = upstream_git.ensure_merged(target)
-    patch_source = release_patch_source(source, target)
-    base = git("merge-base", patch_source, "refs/remotes/official/main")
-    if upstream_git.is_ancestor(base, target):
-        base = target
-    print(f"Branch {source}, fork patch {patch_source}, base {base}, official {target}", flush=True)
+    ranges = release_patch_ranges(source, target)
+    print(f"Branch {source}, official {target}, fork patches {ranges}", flush=True)
     output(upstream=target, branch_commit=source)
-    if base != target or patch_source != source:
+    if ranges != [(target, source)]:
         # The tag can have an older version of a deleted file than the patch base.
-        present = git("ls-tree", "-r", "--name-only", patch_source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
+        present = git("ls-tree", "-r", "--name-only", source, "--", *upstream_git.REMOVED_TELEMETRY).splitlines()
         deleted = [path for path in upstream_git.REMOVED_TELEMETRY if path not in present]
         docs = git("ls-tree", "--name-only", source, "--", *RELEASE_DOCS).splitlines()
         excluded = (*upstream_git.AUTOMATION, *docs, *deleted)
-        patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, patch_source,
-                                 "--", ".", *(":(exclude)" + path for path in excluded)])
         git("switch", "--detach", target)
         if deleted:
             git("rm", "--quiet", "--ignore-unmatch", "--", *deleted)
-        if patch:
-            sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
+        for base, tip in ranges:
+            patch = sp.check_output(["git", "diff", "--binary", "--full-index", base, tip,
+                                     "--", ".", *(":(exclude)" + path for path in excluded)])
+            if patch:
+                sp.run(["git", "apply", "--3way", "--index", "--whitespace=nowarn"], input=patch, check=True)
         git("restore", "--source=" + source, "--staged", "--worktree", "--", *upstream_git.AUTOMATION, *docs)
     upstream_git.check_privacy()
     tree = git("write-tree")
