@@ -48,10 +48,15 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
-### Conversation
+### Context window and reply speed
 
-- **Context window.** Hover over or tap the ring beside the model to see the percentage used and the token count against the context limit.
-- **Reply speed.** See the time to the first visible reply and output tokens per second (TPS). An ≈ marks an estimate from the streamed reply. The app uses the provider’s turn counts when available.
+Since [Raymond 0.6 on Nightly 6820](https://github.com/jung233/t3code/releases/tag/v0.1.19-nightly.20261226.6820-raymond-branch-0.6), reply speed appears beside the model picker on desktop and above the message box on Android. In a narrow browser window, tap the ring or speedometer to see the details.
+
+- **Context window.** Hover over or tap the ring beside the model to see how much context the conversation uses, such as `50% used · 249k of 502k tokens`. A dashed ring means the agent reported only the number of tokens used.
+- **First token.** `First token 1.2 s` means the first visible reply text arrived 1.2 seconds after the model turn began.
+- **Output speed.** `36.5 TPS` means 36.5 output tokens per second. The `≈` symbol marks an estimate from the streamed text. When the agent reports a complete turn count, T3 Code uses that count and subtracts any separately reported reasoning tokens.
+
+T3 Code calculates these metrics locally from messages, timestamps and usage reports that agents already send through [ACP](./docs/user/providers-acp.md) or their supported integrations. Antigravity (AGY) uses its existing ACP session.
 
 ### Open links and documents
 
@@ -67,7 +72,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Mixed installations.** Official and Raymond hosts compare the full upstream version, including the Nightly date and build number. Two Raymond hosts also compare the branch revision.
 - **Sleeping displays on Windows.** Keep thread alerts and sounds pending until the display wakes, or allow immediate delivery in **Settings → General → Notifications**.
 - **Android upgrades.** Find the signed ARM64 APK via the desktop welcome QR code. Check for subsequent updates in **Settings → About**.
-- **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. Every release uses the newest published official Nightly. The daily check skips intermediate builds. It merges the tagged commit if needed and verifies it before publication. Windows, Android and the WSL runtime share that release version.
+- **Upstream tracking.** GitHub Actions syncs official changes every 12 hours. The daily release check selects the newest published official Nightly. Each build combines that exact tag with the fork’s changes, even when the branch has already synced newer upstream code. The release workflow verifies the tag before publishing the same version for Windows, Android and the WSL runtime.
 
 [Upgrade and pairing guide / 升级与手机接入指南](docs/user/embedded-tailscale-233.md)
 
