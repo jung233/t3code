@@ -45,6 +45,8 @@ vi.mock("../../state/assets", async () => {
 });
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -72,6 +74,7 @@ function mount() {
   });
   act(() => root.render(
     <ThreadHtmlRender
+      citeItemId={undefined}
       environmentId={EnvironmentId.make("host")}
       threadId={ThreadId.make("thread")}
       render={{ attachmentId: "page.html", title: "Page", height: 400 }}
