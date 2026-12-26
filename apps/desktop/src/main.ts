@@ -85,6 +85,7 @@ import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewPasskeys from "./preview/Passkeys.ts";
 import * as DesktopTray from "./window/DesktopTray.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
+import { observeDisplayPower } from "./window/WindowsDisplayPower.ts";
 import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "./wsl/DesktopWslServerTree.ts";
@@ -96,6 +97,14 @@ if (process.argv.includes("--version")) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }
   Electron.app.exit(0);
+}
+
+if (process.platform === "win32") {
+  Electron.app.on("browser-window-created", (_event, win) => {
+    void observeDisplayPower(win).catch((error) => {
+      console.warn("Windows display notifications unavailable", error);
+    });
+  });
 }
 
 const layerDesktopEnvironment = Layer.unwrap(

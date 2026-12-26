@@ -31,6 +31,7 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
+import * as MeshGrant from "./MeshGrant.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
@@ -57,6 +58,7 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(layerConfig),
 );
 const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
+  Layer.provide(MeshGrant.layer),
   Layer.provide(AuthHttp.layer),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
   Layer.provideMerge(layerEnvironmentAuth),
@@ -175,6 +177,31 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(restrictedCookies).toHaveLength(1);
           expect(restrictedCookies[0]).toMatch(/^t3_session_/);
           expect(restrictedCookies[0]).not.toContain("t3_dev_session_");
+
+          const meshPair = await environmentA.handler(
+            postJson("/api/auth/pairing-token", { scopes: ["orchestration:read"] }, { cookie: devCookieHeader }),
+            requestContext,
+          );
+          expect(meshPair.status).toBe(200);
+          const meshLink = (await meshPair.json()) as { credential: string };
+          const grant = "a".repeat(64);
+          const exchange = () => environmentA.handler(
+            postJson("/api/auth/browser-session", { credential: meshLink.credential }, { "x-t3-mesh-grant": grant }),
+            requestContext,
+          );
+          const paired = await exchange();
+          expect(paired.status).toBe(200);
+          expect((await exchange()).status).toBe(401);
+          const cookie = paired.headers.getSetCookie()[0]!.split(";", 1)[0]!;
+          for (const route of [grant, "b".repeat(64), ""]) {
+            const check = await environmentA.handler(
+              new Request("http://127.0.0.1/api/auth/session", {
+                headers: { cookie, ...(route ? { "x-t3-mesh-grant": route } : {}) },
+              }),
+              requestContext,
+            );
+            expect(await check.json()).toMatchObject({ authenticated: route === grant });
+          }
         }),
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),

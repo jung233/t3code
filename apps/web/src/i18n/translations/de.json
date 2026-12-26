@@ -5322,6 +5322,7 @@
   "f70dcd91536eb023": "Kontextfenster",
   "000eb0d8ff801e9b": "Kontext",
   "0f31682a17c49180": [["used"], " % genutzt"],
+  "600fde3f5cea37e5": ["Erstes Token ", ["time"]],
   "dd447f5d45485234": [["usedTokens"], " Tokens genutzt"],
   "a082cfba804653ff": ["Kontext: ", ["used"], " % genutzt"],
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " Tokens genutzt"],

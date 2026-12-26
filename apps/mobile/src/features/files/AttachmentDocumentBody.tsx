@@ -115,7 +115,7 @@ export function AttachmentDocumentBody(props: {
     return props.htmlRender ? (
       <HtmlRenderWebView
         onCite={props.onCite}
-        key={document.uri}
+        key={JSON.stringify([document.uri, document.revision])}
         uri={document.uri}
         title={props.name}
         nested={false}

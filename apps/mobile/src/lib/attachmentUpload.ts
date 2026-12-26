@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { appAtomRegistry } from "../state/atom-registry";
+import { usesApprovedRoute } from "../connection/mesh-recovery-policy";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { environmentSession, readEnvironmentScope } from "../state/session";
@@ -208,6 +209,37 @@ async function composerImageAttachmentDataUrl(
 const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
+// React Native's Android networking module streams a URI body through the same
+// client as the environment requests. Expo FileSystem builds a separate client.
+async function uploadThroughMesh(
+  url: string,
+  uri: string,
+  mimeType: string,
+  signal: AbortSignal,
+  progress: (sent: number, total: number) => void,
+) {
+  const request = new XMLHttpRequest();
+  const abort = () => request.abort();
+  try {
+    return await new Promise<{ status: number }>((resolve, reject) => {
+      const fail = () => reject(new Error("Attachment transfer interrupted."));
+      if (signal.aborted) return fail();
+      request.open("POST", url);
+      request.withCredentials = false;
+      request.timeout = 60_000;
+      request.setRequestHeader("Content-Type", mimeType);
+      request.upload.onprogress = (event) => progress(event.loaded, event.total);
+      request.onload = () => (request.status ? resolve({ status: request.status }) : fail());
+      request.onerror = request.ontimeout = request.onabort = fail;
+      signal.addEventListener("abort", abort, { once: true });
+      // The native RequestBody union also accepts a local file URI.
+      request.send({ uri } as unknown as XMLHttpRequestBodyInit);
+    });
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
@@ -247,20 +279,47 @@ async function uploadFileBytes(
       }, UPLOAD_STALL_CHECK_MS);
     };
     armStallCheck();
-    let result: Awaited<ReturnType<typeof file.upload>>;
+    let result: { status: number };
     try {
-      result = await file.upload(url, {
-        httpMethod: "POST",
-        uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-        signal,
-        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-        onProgress: ({ bytesSent, totalBytes }) => {
-          armStallCheck();
-          const total = Number(totalBytes);
-          if (total > 0) onProgress?.(Number(bytesSent) / total);
-        },
-      });
+      const progress = (sent: number, total: number) => {
+        armStallCheck();
+        if (total > 0) onProgress?.(sent / total);
+      };
+      const mimeType = composerAttachmentWireMimeType(attachment);
+      const target = new URL(url);
+      const mesh =
+        isComposerImageAttachment(attachment) &&
+        (target.hostname.endsWith(".t3mesh.invalid") || target.hostname.endsWith(".ts.net"));
+      const network = mesh
+        ? (await import("expo")).requireOptionalNativeModule<{
+            isEnabled(): boolean;
+            status(): Promise<string>;
+          }>("MeshNetwork")
+        : null;
+      if (network && (target.hostname.endsWith(".t3mesh.invalid") || network.isEnabled())) {
+        const route: { enabled: boolean; hosts: string[] } = JSON.parse(await network.status());
+        if (
+          !route.enabled ||
+          !usesApprovedRoute(url, route.hosts) ||
+          target.username ||
+          target.password ||
+          !target.pathname.startsWith("/api/attachments/upload/") ||
+          !file.uri.startsWith("file:///")
+        ) {
+          throw new Error("Private upload route unavailable.");
+        }
+        requireUploadAccess(environmentId);
+        result = await uploadThroughMesh(url, file.uri, mimeType, signal, progress);
+      } else {
+        result = await file.upload(url, {
+          httpMethod: "POST",
+          uploadType: UploadType.BINARY_CONTENT,
+          headers: { "Content-Type": mimeType },
+          signal,
+          onProgress: ({ bytesSent, totalBytes }) =>
+            progress(Number(bytesSent), Number(totalBytes)),
+        });
+      }
     } catch (cause) {
       if (signal.aborted || !file.exists) throw cause;
       // A file that exists but cannot be read fails the same way on every attempt.
