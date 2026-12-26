@@ -31,8 +31,10 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { PresentationSource } from "./ui/NativePresentation";
 import type { FilePreviewSource } from "./ui/FilePreviewModal";
 import { isPdfFile } from "../lib/filePreview";
+import { composerAttachmentUploadKey } from "../lib/composerAttachmentUploadQueue";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  composerAttachmentUploadsAtom,
   retryComposerAttachmentUpload,
   useComposerAttachmentUploadState,
 } from "../state/composer-attachment-uploads";
@@ -318,6 +320,35 @@ function ComposerVideoAttachment(props: {
   );
 }
 
+function UploadFailure(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+}) {
+  const uploads = useAtomValue(composerAttachmentUploadsAtom);
+  const m = useMessages();
+  const gt = useGT();
+  for (const attachment of props.attachments) {
+    const upload = uploads[composerAttachmentUploadKey(props.environmentId, attachment.id)];
+    if (upload?.status !== "failed") continue;
+    const detail = upload.i18nMessage ? resolveMarkedText(upload.i18nMessage, m) : upload.reason;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        className="mt-1 flex-row items-center gap-2 py-1"
+        onPress={() => retryComposerAttachmentUpload(props.environmentId, attachment.id)}
+      >
+        <Text className="shrink text-xs text-danger-foreground" numberOfLines={2}>
+          {detail && !/https?:\/\/|file:\/\/|\/api\/attachments\//i.test(detail)
+            ? detail
+            : gt`Retry uploading ${{ name: attachment.name }}`}
+        </Text>
+        <Text className="text-xs font-medium text-foreground">{gt`Retry`}</Text>
+      </Pressable>
+    );
+  }
+  return null;
+}
+
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
   const audio = gt`Audio`;
@@ -397,6 +428,9 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
           ))}
         </View>
       </ScrollView>
+      {props.environmentId ? (
+        <UploadFailure environmentId={props.environmentId} attachments={props.attachments} />
+      ) : null}
     </FilePreviewGallery>
   );
 }

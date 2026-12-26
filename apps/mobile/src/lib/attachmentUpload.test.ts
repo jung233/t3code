@@ -2,12 +2,13 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "@effect/vitest";
-import { beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   canOperate: true,
   fileExists: true,
   fileReadable: true,
+  meshHosts: ["phone.t3mesh.invalid", "pc.tail.ts.net"],
   checkHttpOrigin: Symbol("check-http-origin"),
   documentUri: "file:///documents",
   createAssetUrl: vi.fn(),
@@ -35,6 +36,13 @@ const mocks = vi.hoisted(() => ({
         result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
       ),
     ),
+}));
+
+vi.mock("expo", () => ({
+  requireOptionalNativeModule: () => ({
+    isEnabled: () => true,
+    status: async () => JSON.stringify({ enabled: true, hosts: mocks.meshHosts }),
+  }),
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", async () => {
@@ -197,6 +205,7 @@ function removeCallsFor(attachmentId: string): number {
 }
 
 describe("prepareTurnAttachments", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     mocks.canOperate = true;
     mocks.fileExists = true;
@@ -312,6 +321,49 @@ describe("prepareTurnAttachments", () => {
           sizeBytes: 3,
         },
       ]);
+    }),
+  );
+
+  it.effect("streams a paired Android photo through React Native and keeps upload progress", () =>
+    Effect.gen(function* () {
+      const open = vi.fn();
+      const headers = vi.fn();
+      const send = vi.fn();
+      class Transfer {
+        open = open;
+        setRequestHeader = headers;
+        upload = { onprogress: (_event: { loaded: number; total: number }) => {} };
+        status = 204;
+        onload = () => {};
+        send(body: unknown) {
+          send(body);
+          this.upload.onprogress({ loaded: 1, total: 3 });
+          this.onload();
+        }
+      }
+      vi.stubGlobal("XMLHttpRequest", Transfer);
+      for (const origin of ["http://phone.t3mesh.invalid", "https://pc.tail.ts.net"]) {
+        mocks.readAtom.mockReturnValue(Option.some({ httpBaseUrl: origin }));
+        const progress: number[] = [];
+        const result = yield* prepare({
+          environmentId,
+          attachments: [fileBackedImage],
+          supportsImageUploads: true,
+          onUploadProgress: (_, value) => progress.push(value),
+        });
+        expect(result.status).toBe("ready");
+        expect(open).toHaveBeenLastCalledWith("POST", origin + "/api/attachments/upload/signed");
+        expect(headers).toHaveBeenLastCalledWith("Content-Type", "image/png");
+        expect(send).toHaveBeenLastCalledWith({ uri: fileBackedImage.fileUri });
+        expect(progress).toEqual([1 / 3]);
+      }
+      mocks.readAtom.mockReturnValue(Option.some({ httpBaseUrl: "http://other.t3mesh.invalid" }));
+      yield* Effect.flip(
+        prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
+      );
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(mocks.readBase64).not.toHaveBeenCalled();
     }),
   );
 
