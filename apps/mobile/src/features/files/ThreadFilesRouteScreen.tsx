@@ -49,7 +49,13 @@ import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
-import { useFreshAssetUrl, useUnloadedAssetUrl } from "../../state/assets";
+import {
+  refreshAssetUrl,
+  useFreshAssetUrl,
+  useNewSession,
+  useUnloadedAssetUrl,
+} from "../../state/assets";
+import { useHtmlRenderAsset } from "../threads/useHtmlRenderLoad";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
@@ -233,11 +239,43 @@ function defaultViewMode(path: string | null): FileViewMode {
     : "source";
 }
 
+function WorkspaceHtmlPreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly resource: AssetResource;
+  readonly uri: string | null;
+}) {
+  const load = useHtmlRenderAsset((signal) =>
+    refreshAssetUrl(props.environmentId, props.resource, signal),
+  );
+  useNewSession(load.listeningForSession ? props.environmentId : null, load.onNewSession);
+  if (load.initial && props.uri) load.start(props.uri);
+  if (load.failed) {
+    return (
+      <WorkspaceFilePreviewError
+        environmentId={props.environmentId}
+        reason="failed"
+        onRetry={() => load.reload(false)}
+      />
+    );
+  }
+  const page = load.visible;
+  if (!page) return <WorkspaceFileWebPreview uri={null} />;
+  return (
+    <WorkspaceFileWebPreview
+      key={page.attempt}
+      uri={page.uri}
+      onLoad={() => load.onLoad(page.attempt)}
+      onLoadError={() => load.onLoadError(page.attempt, page.retried)}
+    />
+  );
+}
+
 function FileContent(props: {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly previewUri: string | null;
+  readonly previewResource: AssetResource | null;
   readonly previewFailure: AssetUrlFailureReason | null;
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
@@ -341,6 +379,15 @@ function FileContent(props: {
   }
 
   if (props.activeMode === "preview" && isBrowserFile) {
+    if (props.previewResource && filePreviewKind({ name: props.relativePath }) === "html") {
+      return (
+        <WorkspaceHtmlPreview
+          environmentId={props.environmentId}
+          resource={props.previewResource}
+          uri={props.previewUri}
+        />
+      );
+    }
     return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
   }
 
@@ -967,7 +1014,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const handleSelectFile = (path: string) => {
     const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
-    const source = systemDocumentSource(environmentId, threadId, cwd, hostPath ?? projectPanelPath(path));
+    const source = systemDocumentSource(
+      environmentId,
+      threadId,
+      cwd,
+      hostPath ?? projectPanelPath(path),
+    );
     if (source) {
       setFullScreenPreview(source);
       return;
@@ -1281,6 +1333,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           cwd={cwd}
           environmentId={environmentId}
           previewUri={previewUri}
+          previewResource={assetPreview.resource}
           previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}

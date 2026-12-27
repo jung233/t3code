@@ -17,5 +17,8 @@ android {
 dependencies {
   implementation project(':expo-modules-core')
   implementation project(':react-native-webview')
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
   implementation files('libs/mesh.jar')
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+  testImplementation 'junit:junit:4.13.2'
 }

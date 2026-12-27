@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 
+export const DOCUMENT_ERROR = "t3-html-document-error";
+// A synthetic HTTP error can finish as a plain text document inside Android WebView.
+export const CHECK_DOCUMENT = `if (document.contentType === "text/plain" || document.documentURI.startsWith("chrome-error:")) {
+  window.ReactNativeWebView.postMessage('${DOCUMENT_ERROR}');
+} true;`;
+
 type HtmlRenderAssetPage =
   | { readonly phase: "initial" | "refreshing" | "failed" }
   | {
@@ -62,13 +68,24 @@ export function useHtmlRenderAsset(refresh: RefreshAssetUrl) {
 }
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
+const signedPath = /^(https?:\/\/[^/]+\/api\/assets\/[\w-]+\.[\w-]+\/)([^/?#]+)(?:[?#].*)?$/u;
 
-function sameDocument(a: string, b: string) {
+export function isSignedHtmlDocument(uri: string) {
+  const name = signedPath.exec(uri)?.[2];
+  return name !== undefined && /\.html?$/iu.test(name);
+}
+
+export function sameDocument(a: string, b: string) {
   if (withoutFragment(a) === withoutFragment(b)) return true;
-  // Chromium can normalize the display filename; the signed path identifies the document.
-  const signedPath = /^(https?:\/\/[^/]+\/api\/assets\/[\w-]+\.[\w-]+\/)\S+$/u;
-  const prefix = signedPath.exec(a)?.[1];
-  return prefix !== undefined && b.startsWith(prefix);
+  // Workspace pages can share a signed directory with images and scripts.
+  const left = signedPath.exec(a);
+  const right = signedPath.exec(b);
+  if (!left || !right || left[1] !== right[1]) return false;
+  try {
+    return decodeURIComponent(left[2]!) === decodeURIComponent(right[2]!);
+  } catch {
+    return false;
+  }
 }
 
 export function useHtmlRenderDocumentLoad(options: {

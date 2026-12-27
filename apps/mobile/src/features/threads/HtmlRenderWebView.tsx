@@ -42,7 +42,12 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useFreshAssetUrl, useNewSession } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
-import { useHtmlRenderAsset, useHtmlRenderDocumentLoad } from "./useHtmlRenderLoad";
+import {
+  CHECK_DOCUMENT,
+  DOCUMENT_ERROR,
+  useHtmlRenderAsset,
+  useHtmlRenderDocumentLoad,
+} from "./useHtmlRenderLoad";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -71,11 +76,6 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
 }
 
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-const DOCUMENT_ERROR = "t3-html-document-error";
-// A synthetic HTTP error can finish as a plain text document inside Android WebView.
-const CHECK_DOCUMENT = `if (document.contentType === "text/plain") {
-  window.ReactNativeWebView.postMessage('${DOCUMENT_ERROR}');
-} true;`;
 
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
 

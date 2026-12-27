@@ -37,7 +37,7 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 
 - **Embedded Tailscale on Windows.** Sign in with an app-specific node and share only T3 Code.
 - **Embedded Tailscale on Android.** Pair by QR code and route approved hosts and ports through the app’s private node.
-- **Private HTML previews on Android.** Reopening a conversation requests fresh page links from the paired computer. Inline and full-screen previews renew their links when Android restarts the viewer.
+- **Private HTML previews on Android.** Reopening a conversation requests fresh page links from the paired computer. Inline and full-screen previews renew their links when Android restarts the viewer. If a workspace HTML page fails to load, the app requests a fresh link over the current connection and retries once. Tap **Try again** to retry manually.
 - **Android attachments.** Photos, screenshots and documents use the paired connection for uploads and downloads. The composer shows upload progress and offers a retry after a failed transfer.
 - **Reuse system Tailscale.** Use the PC’s signed-in service and a private TLS certificate pinned by the phone. This works with Tailscale HTTPS certificates turned off.
 - **Device access.** Match the eight-character device code, approve each phone and revoke its live sessions from the PC.

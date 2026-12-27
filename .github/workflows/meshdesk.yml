@@ -8,7 +8,19 @@ name: Raymond branch releases
 on:
   push:
     branches: [meshdesk]
-    paths: ["apps/**", "packages/**", "native/**", "scripts/**", "patches/**", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vite.config.ts", "turbo.json"]
+    paths:
+      [
+        "apps/**",
+        "packages/**",
+        "native/**",
+        "scripts/**",
+        "patches/**",
+        "package.json",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "vite.config.ts",
+        "turbo.json",
+      ]
   schedule:
     - cron: "17 0 * * *"
   workflow_dispatch:
@@ -385,12 +397,12 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: |
-          vp test run src/connection/mesh-recovery-policy.test.ts src/features/connection/mesh-route-info.test.ts src/lib/attachmentUpload.test.ts src/lib/attachmentDownload.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts src/features/threads/HtmlRenderWebView.test.tsx
+          T3_MOBILE_TEST_PLATFORM=android vp test run src/connection/mesh-recovery-policy.test.ts src/features/connection/mesh-route-info.test.ts src/lib/attachmentUpload.test.ts src/lib/attachmentDownload.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts src/features/threads/HtmlRenderWebView.test.tsx src/features/files/WorkspaceFileWebPreview.test.tsx
           pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a
+        run: ./gradlew :mesh-network:testReleaseUnitTest :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a
 
       - name: Check packaged APK privacy
         run: python3 .github/raymond/privacy.py apps/mobile/android/app/build/outputs/apk/release/app-release.apk
