@@ -1,14 +1,14 @@
 {
-  "version": "0.1.19-nightly.20261227.6859-raymond-branch-0.8",
-  "releaseName": "T3 Code 0.1.19-nightly.20261227.6859-raymond-branch-0.8",
+  "version": "0.1.19-nightly.20261227.6872-raymond-branch-0.9",
+  "releaseName": "T3 Code 0.1.19-nightly.20261227.6872-raymond-branch-0.9",
   "files": [
     {
-      "url": "https://github.com/jung233/t3code/releases/download/v0.1.19-nightly.20261227.6859-raymond-branch-0.8/T3-Code-0.1.19-nightly.20261227.6859-raymond-branch-0.8-x64.exe",
-      "sha512": "Cq1o8XSnAFpljYKO9YMyRM925H+rwpWiqpWcqoLN2wp2eDUmX0+9B25qDi7vKjjmByeCpW6KInhUqEmtRUzl0g==",
-      "size": 451560342
+      "url": "https://github.com/jung233/t3code/releases/download/v0.1.19-nightly.20261227.6872-raymond-branch-0.9/T3-Code-0.1.19-nightly.20261227.6872-raymond-branch-0.9-x64.exe",
+      "sha512": "WlAqP7xlC1I+BYk4piG5es0aGJGC5Qyy+DjOce+4Z04NYrEP0OBc7+VmP9pZn3TWbLz90NTFxwvBVxmptk2Mag==",
+      "size": 451551562
     }
   ],
-  "path": "https://github.com/jung233/t3code/releases/download/v0.1.19-nightly.20261227.6859-raymond-branch-0.8/T3-Code-0.1.19-nightly.20261227.6859-raymond-branch-0.8-x64.exe",
-  "sha512": "Cq1o8XSnAFpljYKO9YMyRM925H+rwpWiqpWcqoLN2wp2eDUmX0+9B25qDi7vKjjmByeCpW6KInhUqEmtRUzl0g==",
-  "releaseDate": "2026-12-27T02:23:54+00:00"
+  "path": "https://github.com/jung233/t3code/releases/download/v0.1.19-nightly.20261227.6872-raymond-branch-0.9/T3-Code-0.1.19-nightly.20261227.6872-raymond-branch-0.9-x64.exe",
+  "sha512": "WlAqP7xlC1I+BYk4piG5es0aGJGC5Qyy+DjOce+4Z04NYrEP0OBc7+VmP9pZn3TWbLz90NTFxwvBVxmptk2Mag==",
+  "releaseDate": "2026-12-27T08:46:16+00:00"
 }
