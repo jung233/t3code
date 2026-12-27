@@ -1,5 +1,12 @@
+import type { ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunAttempt,
+  ReplyProgress,
+  ReplyTiming,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeReplyTiming } from "@t3tools/shared/replyTiming";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
 // A backtick fence's info string cannot contain a backtick, so "```npm test``` runs" is inline code.
@@ -228,6 +235,68 @@ function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
   if (!streaming) return BROWSER_COMPLETE_PATTERN.test(line);
   if (line === "") return false;
   return BROWSER_COMPLETE_START.startsWith(line) || PARTIAL_BROWSER_COMPLETE_PATTERN.test(line);
+}
+
+/** Sample the adapter stream before the display filter holds paragraphs or a whole turn. */
+export function makeReplyProgress(
+  attempt: Pick<OrchestrationV2RunAttempt, "id" | "providerThreadId">,
+  publish: (sample: ReplyProgress) => void,
+  finish: (providerTurnId: ProviderTurnId) => void,
+) {
+  let id: ProviderTurnId | undefined;
+  let timing: ReturnType<typeof makeReplyTiming> | undefined;
+  let finalTiming: ReplyTiming | null = null;
+  let nextUpdate = 0;
+  let dirty = false;
+  const snapshot = (turnId: ProviderTurnId) => (turnId === id ? finalTiming : null);
+  const close = () => {
+    if (!id || !timing) return;
+    finalTiming = timing.snapshot();
+    timing = undefined;
+    finish(id);
+  };
+  function sample(
+    event: ProviderAdapter.ProviderAdapterEvent,
+    now: number,
+  ): ProviderAdapter.ProviderAdapterEvent {
+    if (event.type === "provider_turn.updated") {
+      const turn = event.providerTurn;
+      if (turn.runAttemptId !== attempt.id || turn.providerThreadId !== attempt.providerThreadId)
+        return event;
+      if (turn.status !== "running" && turn.status !== "pending") {
+        if (turn.id !== id) return event;
+        close();
+        const replyTiming = snapshot(turn.id);
+        return replyTiming ? { ...event, providerTurn: { ...turn, replyTiming } } : event;
+      }
+      if (turn.id !== id) {
+        close();
+        id = turn.id;
+        timing = makeReplyTiming();
+        finalTiming = null;
+        nextUpdate = 0;
+        dirty = false;
+      }
+    }
+    if (event.type === "turn.terminal" && event.providerTurnId === id) close();
+    if (
+      event.type !== "turn_item.updated" ||
+      !timing ||
+      !id ||
+      event.turnItem.providerTurnId !== id
+    )
+      return event;
+    const item = event.turnItem;
+    if (item.type === "assistant_message" && isBrowserComplete(item)) return event;
+    if (timing.observe(item, "provider")) dirty = true;
+    if (dirty && item.type === "assistant_message" && (!item.streaming || now >= nextUpdate)) {
+      publish({ kind: "reply-progress", providerTurnId: id, timing: timing.snapshot() });
+      dirty = false;
+      nextUpdate = now + 250;
+    }
+    return event;
+  }
+  return { sample, close, snapshot };
 }
 
 /**

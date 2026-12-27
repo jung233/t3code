@@ -69,3 +69,24 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -34,3 +34,17 @@
+ public class RNCWebViewClient extends WebViewClient {
++    public interface DocumentRouter {
++        @Nullable WebResourceResponse loadDocument(android.net.Uri uri);
++    }
++
++    @Override
++    public @Nullable WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++        if (request.isForMainFrame() && "GET".equals(request.getMethod())) {
++            java.net.ProxySelector routes = java.net.ProxySelector.getDefault();
++            if (routes instanceof DocumentRouter) {
++                return ((DocumentRouter) routes).loadDocument(request.getUrl());
++            }
++        }
++        return super.shouldInterceptRequest(view, request);
++    }
+     private static String TAG = "RNCWebViewClient";
+     protected static final int SHOULD_OVERRIDE_URL_LOADING_TIMEOUT = 250;

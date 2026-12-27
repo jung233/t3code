@@ -95,6 +95,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           search.onActiveChange?.(true);
         },
       }}
+      trailing={props.routeStatus}
       menus={
         connectionState.hasConnections
           ? [

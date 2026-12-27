@@ -2,7 +2,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolvePathLinkTarget, systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -117,6 +117,7 @@ import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
+import { useOpenSystemDocument } from "./files/useOpenSystemDocument";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
   revealInFileExplorerLabelForKind,
@@ -219,7 +220,7 @@ import {
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
-import { resolveLinkTarget } from "../browser/browserLinkTarget";
+import { isWebUrl, resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
@@ -840,6 +841,7 @@ function useChatMarkdownState(
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const openSystemDocument = useOpenSystemDocument(environmentId);
   const copyFile = useFileCopy(environmentId);
   const canUseShellActions =
     canOperateHost &&
@@ -1327,6 +1329,11 @@ function useChatMarkdownState(
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
+        onOpenInSystem={
+          openSystemDocument && systemDocumentMimeType(fileLinkMeta.filePath)
+            ? async () => openSystemDocument(cwd, (await resolveHostPath()).absolutePath)
+            : undefined
+        }
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
@@ -1820,8 +1827,26 @@ const CHAT_MARKDOWN_COMPONENTS = {
               handleMarkdownFragmentClick(event, href);
               return;
             }
+            if (!href || event.defaultPrevented) return;
+            const linkTarget = resolveLinkTarget({
+              url: href,
+              event,
+              preference: linkTargetPreference,
+              canOpenInApp: canOpenInPreview,
+            });
             if (
-              href &&
+              isElectron &&
+              linkTarget === "system" &&
+              isWebUrl(href) &&
+              hasText &&
+              !isPullRequestAutolink
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              void openExternalLink(href);
+              return;
+            }
+            if (
               faviconHost !== null &&
               mediaKindFromPath(href) !== null &&
               mediaKindFromPath(href) !== "audio" &&
@@ -1843,21 +1868,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (
-              !href ||
               openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
               openIssueLink(event, href, environmentId ?? undefined, issueTrackers)
             ) {
               return;
             }
             if (event.defaultPrevented) return;
-            if (
-              resolveLinkTarget({
-                url: href,
-                event,
-                preference: linkTargetPreference,
-                canOpenInApp: canOpenInPreview,
-              }) !== "app"
-            ) {
+            if (linkTarget !== "app") {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
               // Editor links also go over IPC: the desktop popup handler only passes web links.
               // Localhost links too, on every client: the environment's loopback may be another machine's.

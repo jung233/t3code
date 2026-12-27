@@ -22,6 +22,7 @@ import {
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import { SettingsRow } from "./components/SettingsRow";
+import { BranchUpdateRow } from "../updates/BranchUpdateRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -148,6 +149,7 @@ function AppSettingsSection() {
       />
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
       <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
+      <BranchUpdateRow />
       <SettingsRow
         icon="doc.on.doc"
         label={gt`Open source licenses`}

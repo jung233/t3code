@@ -1588,6 +1588,16 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
+/** Host measurements of visible assistant text, taken before paragraph buffering. */
+const ReplyTiming = Schema.Struct({
+  firstTextAtMs: NonNegativeInt,
+  activeMs: NonNegativeInt,
+  estimatedTokens: NonNegativeInt,
+  singleReply: Schema.optionalKey(Schema.Literal(true)),
+  hasReasoning: Schema.optionalKey(Schema.Literal(true)),
+});
+export type ReplyTiming = typeof ReplyTiming.Type;
+
 export const OrchestrationV2ProviderTurn = Schema.Struct({
   id: ProviderTurnId,
   providerThreadId: ProviderThreadId,
@@ -1609,6 +1619,7 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
+  replyTiming: Schema.optionalKey(ReplyTiming),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
   model: Schema.optional(TrimmedNonEmptyString),
   /** True when the provider dropped this turn's request before persisting it to native history. */
@@ -4914,6 +4925,7 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
   /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
+  acceptSpeed: Schema.optionalKey(Schema.Boolean),
   /** The client accepts preview-only collapsed reasoning, settled subagent, and checkpoint turn items and fetches full bodies via `getTurnItem`. */
   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
@@ -5103,6 +5115,14 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
+
+/** Live samples share the thread subscription and stay outside its replay cursor. */
+const ReplyProgress = Schema.Struct({
+  kind: Schema.Literal("reply-progress"),
+  providerTurnId: ProviderTurnId,
+  timing: Schema.NullOr(ReplyTiming),
+});
+export type ReplyProgress = typeof ReplyProgress.Type;
 
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
@@ -5496,7 +5516,7 @@ export const OrchestrationV2RpcSchemas = {
   },
   subscribeThread: {
     input: OrchestrationV2SubscribeThreadInput,
-    output: OrchestrationV2ThreadStreamItem,
+    output: Schema.Union([OrchestrationV2ThreadStreamItem, ReplyProgress]),
   },
   subscribeCommandOutput: {
     input: OrchestrationV2SubscribeCommandOutputInput,

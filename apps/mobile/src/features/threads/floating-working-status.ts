@@ -1,4 +1,8 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import {
+  tunnelProgressText,
+  type EnvironmentConnectionPhase,
+  type TunnelProgress,
+} from "@t3tools/client-runtime/connection";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -46,6 +50,7 @@ export function connectionRetryLabel(
     readonly connectionError: string | null;
     readonly connectionState: EnvironmentConnectionPhase;
     readonly connectionAwaitingApproval?: boolean;
+    readonly tunnel?: TunnelProgress | undefined;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
@@ -55,6 +60,7 @@ export function connectionRetryLabel(
   if (input.connectionState !== "connecting" && input.connectionState !== "reconnecting") {
     return null;
   }
+  if (input.tunnel) return tunnelProgressText(input.tunnel, resolve);
   return input.connectionError === null
     ? resolve(msg("Reconnecting…"))
     : resolve(msg("Retrying connection…"));

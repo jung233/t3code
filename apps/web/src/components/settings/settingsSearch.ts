@@ -910,6 +910,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "notifications-wake-display",
+    title: msg("Allow notifications to wake the display"),
+    to: "/settings/general",
+    searchTerms: [msg("windows screen sleep notification wake monitor popup")],
+    desktopOnly: true,
+    windowsOnly: true,
+  },
+  {
     id: "notifications-only-when-needed",
     title: msg("Only when a thread needs you"),
     to: "/settings/general",
