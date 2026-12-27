@@ -80,7 +80,7 @@ jobs:
       - name: Exercise T3 pairing and reject session replay from a second device
         if: always()
         working-directory: apps/server
-        run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts
+        run: vp test run src/auth/http.test.ts src/auth/SessionStore.test.ts src/desktopLanAccess.test.ts
 
   core:
     if: needs.prepare.outputs.source != ''

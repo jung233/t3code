@@ -38,14 +38,18 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Embedded Tailscale on Windows.** Sign in with an app-specific node and share only T3 Code.
 - **Embedded Tailscale on Android.** Pair by QR code and route approved hosts and ports through the app’s private node.
 - **Private HTML previews on Android.** Reopening a conversation requests fresh page links from the paired computer. Inline and full-screen previews renew their links when Android restarts the viewer.
-- **Image uploads on Android.** Photos and screenshots use the paired connection. If a transfer fails, the composer shows the reason and a retry button below the thumbnails.
+- **Android attachments.** Photos, screenshots and documents use the paired connection for uploads and downloads. The composer shows upload progress and offers a retry after a failed transfer.
 - **Reuse system Tailscale.** Use the PC’s signed-in service and a private TLS certificate pinned by the phone. This works with Tailscale HTTPS certificates turned off.
 - **Device access.** Match the eight-character device code, approve each phone and revoke its live sessions from the PC.
 - ~~Share a desktop over Tailscale HTTPS Serve.~~ [Upstream supports Serve](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/desktop/src/backend/tailscaleEndpointProvider.ts).
 - **Protect existing routes.** Preserve another app’s saved Serve route even while its local server is asleep.
 - ~~Probe mobile connections on return to the foreground.~~ [Upstream handles app wakeups](https://github.com/pingdotgg/t3code/blob/cacbf8631aae05974a1704935e368571b170fbe0/apps/mobile/src/connection/app-state-wakeups.ts).
 - **Recover private connections.** Restore the saved node and session after a cold start or suspension, refresh changed network routes and retry stalled connections.
-- **Connect the tunnel first.** Android waits for a Tailscale Ping reply over a direct or relayed path before opening T3. Pairing and reconnect screens show the tunnel and T3 stages separately.
+- **Automatic LAN or Tailscale.** After pairing, Android checks the computer’s local addresses and Tailscale together. The first verified reply selects the route for chat, history, previews and file transfers.
+- **Trusted local connections.** Confirm the computer’s identity once. Local HTTPS uses the paired key and bypasses the phone’s Wi-Fi proxy.
+- **LAN access on Windows.** In **Sharing & access**, choose which private IPv4 addresses accept connections. All start enabled. Turning one off disconnects clients on that address.
+- **Remember refused addresses.** Android skips a refused address and checks the other routes. After enabling it on Windows, tap **Allow and retry** in that environment’s settings.
+- **Connection status.** Android shows **Checking connection…** while it tests routes. Tap **Local** or **Tunnel** at the top of Home to see the IP address and response time.
 - **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 

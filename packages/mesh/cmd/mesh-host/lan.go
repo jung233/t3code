@@ -17,10 +17,9 @@ import (
 	"time"
 
 	"github.com/jung233/t3code/mesh/internal/node"
-	"tailscale.com/ipn"
+	"os"
+	"tailscale.com/atomicfile"
 )
-
-const lanPolicyKey ipn.StateKey = "t3code-lan-policy-v1"
 
 type lanEntry struct {
 	IP        string `json:"ip"`
@@ -47,6 +46,9 @@ func (g *gate) invite(p peer) node.LANInvite {
 	for _, entry := range g.state.LAN {
 		if entry.Listening {
 			info.Addresses = append(info.Addresses, entry.IP)
+			if !entry.Enabled {
+				info.Disabled = append(info.Disabled, entry.IP)
+			}
 		}
 	}
 	return info
@@ -102,12 +104,13 @@ func (g *gate) setLANAccess(ip string, allow bool) {
 		delete(next, ip)
 	}
 	data, err := json.Marshal(next)
-	if err != nil || g.store.WriteState(lanPolicyKey, data) != nil {
+	if err != nil || atomicfile.WriteFile(g.lanPolicyPath, data, 0600) != nil {
 		g.state.Error = "Could not save local network access."
 		g.emit()
 		return
 	}
 	g.lan.policy = next
+	g.state.Error = ""
 	for i := range g.state.LAN {
 		if g.state.LAN[i].IP == ip {
 			g.state.LAN[i].Enabled = allow
@@ -160,13 +163,13 @@ func (g *gate) serveLAN(ctx context.Context, host string, proxy http.Handler) {
 		}}
 	}
 	var policy map[string]bool
-	raw, err := g.store.ReadState(lanPolicyKey)
+	raw, err := os.ReadFile(g.lanPolicyPath)
 	if err == nil {
 		if json.Unmarshal(raw, &policy) != nil || policy == nil {
-			return
+			policy = map[string]bool{}
 		}
-	} else if !errors.Is(err, ipn.ErrStateNotExist) {
-		return
+	} else if !errors.Is(err, os.ErrNotExist) {
+		policy = map[string]bool{}
 	}
 	g.Lock()
 	g.lan = lanService{pin: pin, policy: policy, active: map[net.Conn]string{}}

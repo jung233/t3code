@@ -64,7 +64,7 @@ type command struct {
 }
 type gate struct {
 	lan lanService
-	enableLAN bool
+	lanPolicyPath string
 	sync.Mutex
 	server *tsnet.Server
 	system *local.Client
@@ -314,7 +314,9 @@ func (g *gate) serveListener(ctx context.Context, upstream *url.URL, scheme, hos
 	defer stopLocal()
 	g.Lock()
 	g.state = state{Phase: "online", URL: scheme + host}
-	if g.enableLAN { go g.serveLAN(localCtx, host, proxy) }
+	if g.lanPolicyPath != "" {
+		go g.serveLAN(localCtx, host, proxy)
+	}
 	g.emit()
 	g.Unlock()
 	return srv.Serve(ln)
@@ -350,7 +352,7 @@ func main() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	g := &gate{enableLAN:true, peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
+	g := &gate{lanPolicyPath: filepath.Join(*dir, "lan-access.json"), peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
 	g.state.Phase = "starting"
 	scan := bufio.NewScanner(os.Stdin)
 	if !scan.Scan() { return }

@@ -1,4 +1,12 @@
 {
+  "b755b94fc0dfe47d": "Vérification de la connexion…",
+  "68d4044e9094fa0b": "Réseau local, connexion à T3…",
+  "de6ecc54266798bc": "Tunnel établi, connexion à T3…",
+  "30d253f10ebfc85f": "Tailscale · raymond-branch",
+  "08bf6dbab518db84": "Accès au réseau local",
+  "97328b435e91e624": "Choisissez les adresses IPv4 privées qui acceptent les connexions T3 Code.",
+  "f6ae719a5f00d80e": "Aucune adresse IPv4 privée trouvée.",
+  "91bca6c95c3bd674": ["Autoriser les connexions sur ", ["ip"]],
   "aba00bc39c08e837": ["Déjà ajouté sur ", ["environments"]],
   "6b938dd7b55e7e27": ["Non disponible sur ", ["environments"]],
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",

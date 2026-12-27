@@ -7,12 +7,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
 
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/store"
 )
 
 type sealedStore struct {
+	writes sync.Mutex
 	inner ipn.StateStore
 	cipher cipher.AEAD
 }
@@ -44,6 +48,14 @@ func (s *sealedStore) ReadState(id ipn.StateKey) ([]byte, error) {
 }
 
 func (s *sealedStore) WriteState(id ipn.StateKey, data []byte) error {
+	s.writes.Lock()
+	defer s.writes.Unlock()
 	if data == nil { return s.inner.WriteState(id, nil) }
-	return s.inner.WriteState(id, s.cipher.Seal(nil, nil, data, []byte(id)))
+	// Windows can briefly hold the file during atomic replacement. Seal again
+	// on retry because FileStore caches ciphertext before flushing it to disk.
+	for attempt := 0; ; attempt++ {
+		err := s.inner.WriteState(id, s.cipher.Seal(nil, nil, data, []byte(id)))
+		if err == nil || runtime.GOOS != "windows" || attempt >= 3 { return err }
+		time.Sleep((20 * time.Millisecond) << attempt)
+	}
 }

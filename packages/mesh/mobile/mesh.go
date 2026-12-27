@@ -143,7 +143,7 @@ func (c *client) run() {
 		return
 	}
 	if err != nil {
-		c.status = state{Phase: "error", Error: "Unable to start the private network. Retry sign-in."}
+		c.status = state{Phase: "error", Port: c.status.Port, Error: "Unable to start the private network. Retry sign-in."}
 		mu.Unlock()
 		return
 	}

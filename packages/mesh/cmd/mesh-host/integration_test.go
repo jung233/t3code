@@ -102,6 +102,15 @@ func verifyPrivatePairing(t *testing.T, reuse bool) {
 	}
 	address, err := url.Parse(origin)
 	if err != nil || !node.Pinned(address.Host) { t.Fatal("expected private TLS pairing") }
+	// Publish a private address through the paired discovery endpoint while keeping
+	// the test servers on loopback.
+	g.Lock()
+	g.lan.pin = address.Host
+	g.state.LAN = []lanEntry{
+		{IP: "192.168.55.12", Enabled: true, Listening: true},
+		{IP: "10.20.0.31", Enabled: false, Listening: true},
+	}
+	g.Unlock()
 	phoneDir := t.TempDir()
 	startPhone := func() {
 		phone, err := node.New(phoneDir, "phone", base64.StdEncoding.EncodeToString(make([]byte, 32)), func(string){})
@@ -166,11 +175,26 @@ func verifyPrivatePairing(t *testing.T, reuse bool) {
 	if code, body := get(origin+"/.well-known/t3/environment"); code != 200 || body != "paired-device" {
 		t.Fatalf("approved HTTP request returned %d: %s", code,body)
 	}
+	if code, _ := get(origin+node.LANDiscovery); code != http.StatusNotFound {
+		t.Fatal("application proxy exposed the LAN credential")
+	}
+	mesh.RefreshLan(address.Host)
+	discovered := time.After(6*time.Second)
+	for !strings.Contains(mesh.RouteInfo(address.Host), "192.168.55.12") {
+		select {
+		case <-discovered: t.Fatal("approved phone did not learn the desktop address")
+		case <-time.After(40*time.Millisecond):
+		}
+	}
 	// Reopen the stored identity after a background suspension. The first
 	// request may arrive while the private node is still signing in.
 	client.CloseIdleConnections()
 	mesh.Stop()
 	startPhone()
+	summary := mesh.RouteInfo(address.Host)
+	if !strings.Contains(summary, "192.168.55.12") || !strings.Contains(summary, `"ip":"10.20.0.31","refused":true`) {
+		t.Fatal("paired address missing after restart")
+	}
 	awaitTunnel()
 	if err := json.Unmarshal([]byte(mesh.Status()), &mobile); err != nil || mobile.Port == 0 { t.Fatal("proxy startup", err) }
 	p, _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mobile.Port))

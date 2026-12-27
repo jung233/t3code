@@ -80,13 +80,19 @@ func (c *client) checkTunnel(ctx context.Context, address string) reachability {
 }
 
 func (c *client) race(address string, candidates []string) reachability {
-	ctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	return raceRoutes(c.ctx, address, candidates, c.connectLocal, c.checkTunnel)
+}
+
+func raceRoutes(parent context.Context, address string, candidates []string,
+	local func(context.Context, string, string) (net.Conn, error),
+	tunnel func(context.Context, string) reachability) reachability {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	replies := make(chan reachability, len(candidates)+1)
 	for _, ip := range candidates {
 		go func() {
 			start := time.Now()
-			conn, err := c.connectLocal(ctx, address, ip)
+			conn, err := local(ctx, address, ip)
 			if err != nil {
 				replies <- reachability{}
 				return
@@ -95,7 +101,7 @@ func (c *client) race(address string, candidates []string) reachability {
 			replies <- reachability{ip: netip.MustParseAddr(ip), local: true, latency: max(1, time.Since(start).Milliseconds())}
 		}()
 	}
-	go func() { replies <- c.checkTunnel(ctx, address) }()
+	go func() { replies <- tunnel(ctx, address) }()
 	for i := 0; i <= len(candidates); i++ {
 		select {
 		case result := <-replies:

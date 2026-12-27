@@ -1,14 +1,17 @@
-import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import type { Readable, Writable } from "node:stream";
+// oxlint-disable effecttsgo/node-builtin-import -- Electron owns the native helper's stdio, encrypted keys and lifetime.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
+import * as NodeReadline from "node:readline";
+import type * as NodeStream from "node:stream";
 import { safeStorage, shell } from "electron";
 import * as Schema from "effect/Schema";
 import { MeshStatus, type MeshCommand } from "@t3tools/contracts/ipc";
 
-type Child = ChildProcessByStdio<Writable, Readable, null>;
+type Child = NodeChildProcess.ChildProcessByStdio<NodeStream.Writable, NodeStream.Readable, null>;
+const decodeStatus = Schema.decodeUnknownSync(MeshStatus);
+let onStatus: ((reply: MeshStatus) => void) | undefined;
 const off: MeshStatus = { enabled: false, phase: "off", peers: [] };
 let state: MeshStatus = { ...off, phase: "unavailable" };
 let config: { dir: string; exe: string; url: string; flag: string } | undefined;
@@ -37,18 +40,22 @@ export function enabled() {
 
 function start(system = false) {
   if (!config || child) return;
-  mkdirSync(config.dir, { recursive: true, mode: 0o700 });
+  NodeFS.mkdirSync(config.dir, { recursive: true, mode: 0o700 });
   if (!safeStorage.isEncryptionAvailable())
     throw new Error("Unlock Windows credential storage to continue.");
-  const keyPath = join(config.dir, system ? "system.key" : "network.key");
-  if (!existsSync(keyPath)) {
-    writeFileSync(keyPath, safeStorage.encryptString(randomBytes(32).toString("base64")), {
-      flag: "wx",
-      mode: 0o600,
-    });
+  const keyPath = NodePath.join(config.dir, system ? "system.key" : "network.key");
+  if (!NodeFS.existsSync(keyPath)) {
+    NodeFS.writeFileSync(
+      keyPath,
+      safeStorage.encryptString(NodeCrypto.randomBytes(32).toString("base64")),
+      {
+        flag: "wx",
+        mode: 0o600,
+      },
+    );
   }
-  const key = safeStorage.decryptString(readFileSync(keyPath));
-  writeFileSync(config.flag, system ? "system" : "1", { mode: 0o600 });
+  const key = safeStorage.decryptString(NodeFS.readFileSync(keyPath));
+  NodeFS.writeFileSync(config.flag, system ? "system" : "1", { mode: 0o600 });
   state = { enabled: true, system, phase: "starting", peers: [] };
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) =>
@@ -57,7 +64,7 @@ function start(system = false) {
       ),
     ),
   );
-  const proc = spawn(
+  const proc = NodeChildProcess.spawn(
     config.exe,
     ["--state", config.dir, "--upstream", config.url, ...(system ? ["--system"] : [])],
     {
@@ -77,6 +84,7 @@ function start(system = false) {
       ...(state.lan && { lan: state.lan.map((address) => ({ ...address, listening: false })) }),
       peers: [],
     };
+    onStatus?.(state);
   }
   proc.once("error", failed);
   proc.once("exit", failed);
@@ -84,11 +92,11 @@ function start(system = false) {
     if (child === proc) proc.kill();
   });
   proc.stdin.write(key + "\n");
-  const lines = createInterface({ input: proc.stdout });
+  const lines = NodeReadline.createInterface({ input: proc.stdout });
   lines.on("line", (line) => {
     if (child !== proc) return;
     try {
-      const reply = Schema.decodeUnknownSync(MeshStatus)({
+      const reply = decodeStatus({
         ...JSON.parse(line),
         enabled: true,
         system,
@@ -100,6 +108,7 @@ function start(system = false) {
       )
         throw new Error();
       state = reply;
+      onStatus?.(reply);
     } catch {
       proc.kill();
     }
@@ -112,14 +121,14 @@ export function initialize(
   port: number,
   systemServe: boolean,
 ) {
-  const dir = join(stateDir, "meshdesk-network");
-  const exe = join(resources, "mesh-host.exe");
-  if (!existsSync(exe) || !Number.isInteger(port) || port <= 0) return;
-  config = { dir, exe, url: `http://127.0.0.1:${port}`, flag: join(dir, "enabled") };
+  const dir = NodePath.join(stateDir, "meshdesk-network");
+  const exe = NodePath.join(resources, "mesh-host.exe");
+  if (!NodeFS.existsSync(exe) || !Number.isInteger(port) || port <= 0) return;
+  config = { dir, exe, url: `http://127.0.0.1:${port}`, flag: NodePath.join(dir, "enabled") };
   state = off;
-  if (!systemServe && existsSync(config.flag)) {
+  if (!systemServe && NodeFS.existsSync(config.flag)) {
     try {
-      start(readFileSync(config.flag, "utf8").trim() === "system");
+      start(NodeFS.readFileSync(config.flag, "utf8").trim() === "system");
     } catch {
       state = { ...off, phase: "error", error: "Check the private network state folder." };
     }
@@ -132,9 +141,11 @@ async function stop(logout: boolean) {
   state = off;
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(() => proc.kill(), logout ? 7500 : 2500);
+    const deadline = AbortSignal.timeout(logout ? 7500 : 2500);
+    const terminate = () => proc.kill();
+    deadline.addEventListener("abort", terminate, { once: true });
     proc.once("close", () => {
-      clearTimeout(timer);
+      deadline.removeEventListener("abort", terminate);
       resolve();
     });
     proc.stdin.end(JSON.stringify({ action: logout ? "logout" : "stop" }) + "\n");
@@ -164,11 +175,16 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
     case "disable":
     case "logout": {
       const system = state.system === true;
-      rmSync(config.flag, { force: true });
+      NodeFS.rmSync(config.flag, { force: true });
       await stop(input.action === "logout" && !system);
       if (input.action === "logout") {
-        rmSync(join(config.dir, system ? "system" : "node"), { recursive: true, force: true });
-        rmSync(join(config.dir, system ? "system.key" : "network.key"), { force: true });
+        NodeFS.rmSync(NodePath.join(config.dir, system ? "system" : "node"), {
+          recursive: true,
+          force: true,
+        });
+        NodeFS.rmSync(NodePath.join(config.dir, system ? "system.key" : "network.key"), {
+          force: true,
+        });
       }
       break;
     }
@@ -188,13 +204,34 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
       ) {
         return state;
       }
-      child?.stdin.write(JSON.stringify(input) + "\n");
-      break;
+      if (!child) return state;
+      return await setLanAccess(child, input);
     default:
       if (!input.id || !state.peers.some((peer) => peer.id === input.id)) return state;
       child?.stdin.write(JSON.stringify(input) + "\n");
   }
   return state;
+}
+
+// Commands are serialized. Wait for the helper's saved policy before updating the switch.
+function setLanAccess(proc: Child, input: MeshCommand) {
+  return new Promise<MeshStatus>((resolve, reject) => {
+    const deadline = AbortSignal.timeout(3500);
+    const expire = () => {
+      onStatus = undefined;
+      reject(new Error("The computer did not confirm the LAN setting."));
+    };
+    deadline.addEventListener("abort", expire, { once: true });
+    onStatus = (reply) => {
+      const entry = reply.lan?.find((address) => address.ip === input.id);
+      if (!reply.error && entry && entry.enabled !== (input.action === "allow-lan")) return;
+      deadline.removeEventListener("abort", expire);
+      onStatus = undefined;
+      if (reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    };
+    proc.stdin.write(JSON.stringify(input) + "\n");
+  });
 }
 
 export function command(input: MeshCommand, systemServe: boolean) {

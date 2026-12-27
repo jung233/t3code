@@ -1,4 +1,12 @@
 {
+  "b755b94fc0dfe47d": "Checking connection…",
+  "68d4044e9094fa0b": "Local network, T3 connecting…",
+  "de6ecc54266798bc": "Tunnel established, T3 connecting…",
+  "30d253f10ebfc85f": "Tailscale · raymond-branch",
+  "08bf6dbab518db84": "LAN access",
+  "97328b435e91e624": "Choose which private IPv4 addresses accept T3 Code connections.",
+  "f6ae719a5f00d80e": "No private IPv4 addresses found.",
+  "91bca6c95c3bd674": ["Allow connections on ", ["ip"]],
   "aba00bc39c08e837": ["Already added on ", ["environments"]],
   "6b938dd7b55e7e27": ["Not available on ", ["environments"]],
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",

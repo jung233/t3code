@@ -1,4 +1,12 @@
 {
+  "b755b94fc0dfe47d": "Verificando conexão…",
+  "68d4044e9094fa0b": "Rede local, conectando ao T3…",
+  "de6ecc54266798bc": "Túnel estabelecido, conectando ao T3…",
+  "30d253f10ebfc85f": "Tailscale · raymond-branch",
+  "08bf6dbab518db84": "Acesso à rede local",
+  "97328b435e91e624": "Escolha os endereços IPv4 privados que aceitam conexões do T3 Code.",
+  "f6ae719a5f00d80e": "Nenhum endereço IPv4 privado encontrado.",
+  "91bca6c95c3bd674": ["Permitir conexões em ", ["ip"]],
   "aba00bc39c08e837": ["Já adicionado em ", ["environments"]],
   "6b938dd7b55e7e27": ["Não disponível em ", ["environments"]],
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",

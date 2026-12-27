@@ -13,6 +13,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +38,7 @@ func TestLANPairedTransport(t *testing.T) {
 	}
 	p := peer{ID: "phone"}
 	p.bind(strings.Repeat("b", 64))
-	g := &gate{store: store, peers: map[string]peer{p.ID: p}, conns: map[net.Conn]string{}, out: json.NewEncoder(io.Discard),
+	g := &gate{store: store, lanPolicyPath: filepath.Join(t.TempDir(), "lan-access.json"), peers: map[string]peer{p.ID: p}, conns: map[net.Conn]string{}, out: json.NewEncoder(io.Discard),
 		lan: lanService{pin: host, active: map[net.Conn]string{}}, state: state{LAN: []lanEntry{{ip, true, true}, {"10.0.0.4", true, true}}}}
 	info := g.invite(p)
 	if info.Token == p.Grant || len(info.Addresses) != 2 {
@@ -141,7 +143,7 @@ func TestLANPairedTransport(t *testing.T) {
 		}
 		t.Fatalf("explicit refusal: %v", err)
 	}
-	raw, err := store.ReadState(lanPolicyKey)
+	raw, err := os.ReadFile(g.lanPolicyPath)
 	var policy map[string]bool
 	if err != nil || json.Unmarshal(raw, &policy) != nil || policy[ip] || !policy["10.0.0.4"] {
 		t.Fatal("address policy was not saved")

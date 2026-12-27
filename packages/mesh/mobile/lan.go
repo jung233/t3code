@@ -114,6 +114,12 @@ func validInvite(host string, invite node.LANInvite) bool {
 		}
 		seen[s] = true
 	}
+	for _, s := range invite.Disabled {
+		if !seen[s] {
+			return false
+		}
+		delete(seen, s)
+	}
 	return true
 }
 func (c *client) savePairLocked(host string, p *lanPair) error {
@@ -256,6 +262,16 @@ func (c *client) discover(host string, peer peerAddress) {
 	if p.Pin != "" && p.Pin != info.Pin {
 		return
 	}
+	// The authenticated host can report a refusal even if the tunnel won the race
+	// before the phone received the local CONNECT response.
+	for _, ip := range info.Disabled {
+		p.Refused[ip] = true
+		if c.lan.routes[host].IP == ip {
+			delete(c.probes, host)
+			delete(c.lan.routes, host)
+		}
+	}
+	info.Disabled = nil
 	p.LANInvite = info
 	_ = c.savePairLocked(host, p)
 	c.lan.refresh[host] = time.Now().Add(2 * time.Minute)
