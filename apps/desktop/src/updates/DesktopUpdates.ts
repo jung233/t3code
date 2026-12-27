@@ -22,6 +22,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -379,13 +381,47 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
+// Distribution packages can unpack a .deb with its package-type marker intact.
+// Ask dpkg about the running binary before enabling update checks or downloads.
+const dpkgOwnsExecutable = Effect.fn("desktop.updates.dpkgOwnsExecutable")(
+  function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const executable = yield* HostProcess.ExecutablePath;
+
+    // Startup waits for this, and --search scans the files of every installed package.
+    const packageFiles = yield* fileSystem
+      .readFileString("/var/lib/dpkg/info/t3code.list")
+      .pipe(Effect.orElseSucceed(() => ""));
+    const executableName = executable.slice(executable.lastIndexOf("/"));
+    for (const file of packageFiles.split("\n")) {
+      if (!file.endsWith(executableName)) continue;
+      // dpkg records the path before symlinks such as a relocated /opt; execPath is resolved.
+      const resolved = yield* fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file));
+      if (resolved === executable) return true;
+    }
+
+    const code = yield* spawner.exitCode(
+      // --search treats its arguments as patterns, even without a shell.
+      ChildProcess.make("dpkg", ["--search", executable.replace(/[\\*?[]/g, "\\$&")], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        forceKillAfter: "1 second",
+      }),
+    );
+    return code === 0;
+  },
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => false),
+);
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
   isPackaged: boolean;
   platform: NodeJS.Platform;
-  appImage?: string | undefined;
-  isDebPackage: boolean;
+  canInstallLinuxPackage: boolean;
   manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
@@ -403,7 +439,7 @@ function getAutoUpdateDisabledReason(args: {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
   if (args.manualInstall) return null;
-  if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
+  if (args.platform === "linux" && !args.canInstallLinuxPackage) {
     return m(
       msg(
         "If you extracted an AppImage, point your shortcut to the original AppImage or install the .deb on Ubuntu or Debian. If you used a package manager, update through it.",
@@ -502,7 +538,7 @@ export const make = Effect.gen(function* () {
     );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
+  const hasDebMarker =
     environment.platform === "linux" && environment.isPackaged
       ? yield* fileSystem
           .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
@@ -511,6 +547,10 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           )
       : false;
+
+  const canInstallLinuxPackage = hasDebMarker
+    ? yield* dpkgOwnsExecutable()
+    : Option.isSome(config.appImagePath);
 
   const branchVersion = /^\d+\.\d+\.\d+(?:-nightly\.\d{8}\.\d+)?-raymond-branch-\d+\.\d+$/;
   const branchBuild =
@@ -526,7 +566,7 @@ export const make = Effect.gen(function* () {
     (mockUpdates || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
-    !isDebPackage &&
+    !hasDebMarker &&
     Option.isNone(config.appImagePath) &&
     policy.message === null &&
     policy.feedUrl === undefined &&
@@ -544,8 +584,7 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
         isPackaged: environment.isPackaged,
         platform: environment.platform,
-        appImage: Option.getOrUndefined(config.appImagePath),
-        isDebPackage,
+        canInstallLinuxPackage,
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
