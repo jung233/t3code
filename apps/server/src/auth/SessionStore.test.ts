@@ -19,6 +19,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
+import * as MeshGrant from "./MeshGrant.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
@@ -86,6 +87,28 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
+  it.effect("binds HTTP sessions and socket tickets to one device approval", () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore.SessionStore;
+      const first = MeshGrant.prefix("a".repeat(64));
+      const other = MeshGrant.prefix("b".repeat(64));
+      const bound = Effect.provideService(MeshGrant.Current, first);
+      const session = yield* store.issue().pipe(bound);
+      expect(session.sessionId.startsWith(first)).toBe(true);
+      const socket = yield* store.issueWebSocketToken(session.sessionId).pipe(bound);
+      expect((yield* store.verify(session.token).pipe(bound)).sessionId).toBe(session.sessionId);
+      expect((yield* store.verifyWebSocketToken(socket.token).pipe(bound)).sessionId).toBe(session.sessionId);
+      for (const route of ["", other]) {
+        const moved = Effect.provideService(MeshGrant.Current, route);
+        expect(yield* Effect.isFailure(store.verify(session.token).pipe(moved))).toBe(true);
+        expect(yield* Effect.isFailure(store.verifyWebSocketToken(socket.token).pipe(moved))).toBe(true);
+      }
+      const local = yield* store.issue();
+      expect(yield* Effect.isFailure(store.verify(local.token).pipe(bound))).toBe(true);
+      expect((yield* store.verify(local.token)).sessionId).toBe(local.sessionId);
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
     "invalidates every connection for a session on %s and leaves other sessions active",
     (operation) =>

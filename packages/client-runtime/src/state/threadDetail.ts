@@ -10,6 +10,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
+import { makeReplySpeedSelector } from "./composerUsage.ts";
 
 import {
   canForkFromRun,
@@ -859,6 +860,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
+  const replySpeedAtomFamily = Atom.family((key: string) => {
+    const select = makeReplySpeedSelector();
+    return Atom.make((get) =>
+      select(
+        get(threadAtomFamily(key))?.projection ?? null,
+        get(quietThreadAtomFamily(key))?.projection ?? null,
+      ),
+    ).pipe(Atom.withEquality(sameData), Atom.setIdleTTL(0), Atom.withLabel(`reply-speed:${key}`));
+  });
+
   // Computed only while read, and held while equal: a screen that reads the run's status from
   // the rows renders when that status changes, not on each tool start and finish.
   const selectedFamily = <S>(
@@ -1139,6 +1150,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
       ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
     threadOutlineAtom: (ref: ScopedThreadRef) => threadOutlineAtomFamily(threadKey(ref)),
+    replySpeedAtom: (ref: ScopedThreadRef) => replySpeedAtomFamily(threadKey(ref)),
     /**
      * `select(structure)`, held while it stays equal by content. `select` must keep its identity
      * between reads (a module-level function, or one memoized on its inputs) and return a small

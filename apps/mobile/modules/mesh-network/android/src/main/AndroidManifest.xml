@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <application>
+    <provider
+      android:name="io.github.jung233.meshdesk.network.BranchFileProvider"
+      android:authorities="${applicationId}.branch-updates"
+      android:grantUriPermissions="true"
+      android:exported="false">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/branch_update_paths" />
+    </provider>
+    <provider
+      android:name="io.github.jung233.meshdesk.network.MeshInitProvider"
+      android:authorities="${applicationId}.mesh-init"
+      android:exported="false"
+      android:initOrder="100" />
+  </application>
+</manifest>

@@ -7,7 +7,33 @@ import {
   splitFilePathPosition,
   resolveMarkdownLinkPath,
   resolvePathLinkTarget,
+  systemDocumentMimeType,
 } from "./fileLinks.ts";
+
+describe("systemDocumentMimeType", () => {
+  it("chooses the viewer from the resolved document path", () => {
+    expect(systemDocumentMimeType("D:\\资料\\报告 #2.PDF")).toBe("application/pdf");
+    expect(systemDocumentMimeType("slides.ppt")).toBe("application/vnd.ms-powerpoint");
+    expect(systemDocumentMimeType("annual report.docx")).toContain("wordprocessingml.document");
+    expect(systemDocumentMimeType("results.xlsx")).toContain("spreadsheetml.sheet");
+    expect(systemDocumentMimeType("data.csv")).toBe("text/csv");
+  });
+
+  it("keeps links, streams, network paths and disguised executables out of file associations", () => {
+    for (const name of [
+      "https://example.org/file.pdf",
+      "\\\\server\\share\\file.doc",
+      "C:\\Windows\\file.exe:alias.pdf",
+      "report.pdf.exe",
+      "slides.pptx.lnk",
+      "plan.pdf\u0000.xls",
+      "report.cmd?save=.pdf",
+      "index.ts",
+    ]) {
+      expect(systemDocumentMimeType(name)).toBeNull();
+    }
+  });
+});
 
 describe("buildFileLinkParentSuffixByPath", () => {
   it.each([

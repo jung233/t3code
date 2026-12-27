@@ -225,6 +225,8 @@ import { messageImageGallery } from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
@@ -937,17 +939,19 @@ function MessageAttachmentFile(props: {
     })();
   };
 
+  const documentType = Platform.OS === "android" ? systemDocumentMimeType(attachment.name) : null;
   const openAttachment = () =>
-    isPdf
+    isPdf || documentType
       ? props.onPressPreview({
-          kind: "pdf",
+          kind: isPdf ? "pdf" : "document",
           name: attachment.name,
+          mimeType: documentType ?? "application/pdf",
           environmentId: props.environmentId,
           resource: {
             _tag: "attachment",
             attachmentId: attachment.id,
             fileName: attachment.name,
-            mimeType: "application/pdf",
+            mimeType: attachment.mimeType,
           },
           sourceIdentifier,
         })
@@ -2529,6 +2533,7 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
+        key={JSON.stringify([props.environmentId, props.threadId, entry.render.attachmentId])}
         citeItemId={props.canCiteInThread ? entry.itemId : undefined}
         onCite={
           props.onCiteAssistantText &&
@@ -4145,11 +4150,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       navigation.navigate("WorkflowRun", workflowRun);
       return;
     }
+    if (Platform.OS === "android" && !imageEmbed && /^https?:\/\//i.test(href)) {
+      void tryOpenWebLink(normalizeNativeMarkdownUrl(href), "markdown-link").then((opened) => {
+        if (!opened && !request.signal.aborted) void openPullRequest(href);
+      });
+      return;
+    }
     const media = resolveMarkdownMediaPreview(href, {
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
+      systemDocuments: Platform.OS === "android",
     });
     if (media && media.kind !== "file") {
       void Haptics.selectionAsync();
