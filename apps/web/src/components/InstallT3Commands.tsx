@@ -1,4 +1,5 @@
 import { T } from "gt-react";
+import { APP_DOWNLOAD_URL } from "~/branding";
 import { cn } from "~/lib/utils";
 
 import { CommandBlock } from "./CommandBlock";
@@ -12,10 +13,14 @@ export function InstallT3Commands({
 }) {
   return (
     <div className={cn("space-y-2", className)}>
-      <p className="text-xs text-muted-foreground">Linux x64 · Nightly</p>
+      <p className="text-xs text-muted-foreground">
+        <T>Linux x64 · Nightly</T>
+      </p>
       <CommandBlock command="curl -fsSL https://raw.githubusercontent.com/jung233/t3code/meshdesk/scripts/install.sh | T3CODE_CHANNEL=nightly sh" />
-      <p className="text-xs text-muted-foreground"><T>Windows x64 · Install the desktop app, then add the t3 command in Settings.</T></p>
-      <CommandBlock command="Start-Process https://github.com/jung233/t3code/releases" />
+      <p className="text-xs text-muted-foreground">
+        <T>Windows x64 · Install the desktop app, then add the t3 command in Settings.</T>
+      </p>
+      <CommandBlock command={`Start-Process ${APP_DOWNLOAD_URL}`} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>

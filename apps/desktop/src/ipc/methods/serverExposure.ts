@@ -17,6 +17,10 @@ import * as MeshHost from "../../backend/MeshHost.ts";
 
 const tailscaleMode = Semaphore.makeUnsafe(1);
 
+class MeshCommandError extends Schema.TaggedError<MeshCommandError>()("MeshCommandError", {
+  message: Schema.String,
+}) {}
+
 export const meshCommand = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.MESH_COMMAND_CHANNEL,
   payload: MeshCommand,
@@ -24,7 +28,13 @@ export const meshCommand = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.meshCommand")(function* (input) {
     const exposure = yield* DesktopServerExposure.DesktopServerExposure;
     const config = yield* exposure.backendConfig;
-    return yield* Effect.tryPromise(() => MeshHost.command(input, config.tailscaleServeEnabled));
+    return yield* Effect.tryPromise({
+      try: () => MeshHost.command(input, config.tailscaleServeEnabled),
+      catch: (cause) =>
+        new MeshCommandError({
+          message: cause instanceof Error ? cause.message : "Tailscale command failed.",
+        }),
+    });
   }, tailscaleMode.withPermits(1)),
 });
 
@@ -64,7 +74,9 @@ export const setTailscaleServeEnabled = DesktopIpc.makeIpcMethod({
   result: DesktopServerExposureStateSchema,
   handler: Effect.fn("desktop.ipc.serverExposure.setTailscaleServeEnabled")(function* (input) {
     if (input.enabled && MeshHost.enabled()) {
-      return yield* Effect.fail(new Error("Turn off the active T3 Code Tailscale mode first."));
+      return yield* new MeshCommandError({
+        message: "Turn off the active T3 Code Tailscale mode first.",
+      });
     }
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;

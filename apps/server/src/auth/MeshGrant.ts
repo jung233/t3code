@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Headers from "effect/http/Headers";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -8,8 +8,12 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 const grantHeader = "x-t3-mesh-grant";
 export const Current = Context.Reference<string>("t3/auth/MeshGrant", { defaultValue: () => "" });
 
-export const prefix = (grant: string) =>
-  "mesh233-" + createHash("sha256").update(grant).digest("hex") + "-";
+export const prefix = Effect.fnUntraced(function* (grant: string) {
+  const digest = yield* Effect.promise(() =>
+    crypto.subtle.digest("SHA-256", new TextEncoder().encode(grant)),
+  );
+  return "mesh233-" + Hex.encode(new Uint8Array(digest)) + "-";
+});
 
 export const matches = (id: string, binding: string) =>
   binding ? id.startsWith(binding) : !id.startsWith("mesh233-");
@@ -25,7 +29,7 @@ export const layer = HttpRouter.middleware(
       const filtered = request.modify({ headers: Headers.remove(request.headers, grantHeader) });
       return yield* app.pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, filtered),
-        Effect.provideService(Current, /^[0-9a-f]{64}$/u.test(grant) ? prefix(grant) : ""),
+        Effect.provideService(Current, /^[0-9a-f]{64}$/u.test(grant) ? yield* prefix(grant) : ""),
       );
     }),
   { global: true },

@@ -25,42 +25,69 @@ export interface AnalyticsErrorReport {
   readonly rawModel?: string | undefined;
 }
 
-export class AnalyticsService extends Context.Service<AnalyticsService, {
-  readonly status: Effect.Effect<ServerTelemetryStatus>;
-  readonly statusChanges: Stream.Stream<ServerTelemetryStatus>;
-  readonly setTier: (
-    input: ServerSetTelemetryTierInput,
-  ) => Effect.Effect<ServerTelemetryStatus, TelemetryLockedError>;
-  readonly recordError: (report: AnalyticsErrorReport) => Effect.Effect<boolean>;
-  readonly record: (
-    event: string,
-    properties?: Readonly<Record<string, unknown>>,
-    options?: { readonly anonymous?: boolean },
-  ) => Effect.Effect<boolean>;
-  readonly flush: Effect.Effect<void>;
-  readonly recordOwners: (
-    owners: ReadonlyArray<TelemetryOwner>, observedBy: "server" | "client",
-  ) => Effect.Effect<void>;
-  readonly watchOwners: (
-    owners: ReadonlyArray<TelemetryOwner>, observedBy: "server" | "client",
-  ) => Effect.Effect<void>;
-}>()("t3/telemetry/AnalyticsService") {}
+export class AnalyticsService extends Context.Service<
+  AnalyticsService,
+  {
+    readonly status: Effect.Effect<ServerTelemetryStatus>;
+    readonly statusChanges: Stream.Stream<ServerTelemetryStatus>;
+    readonly setTier: (
+      input: ServerSetTelemetryTierInput,
+    ) => Effect.Effect<ServerTelemetryStatus, TelemetryLockedError>;
+    readonly recordError: (report: AnalyticsErrorReport) => Effect.Effect<boolean>;
+    readonly record: (
+      event: string,
+      properties?: Readonly<Record<string, unknown>>,
+      options?: { readonly anonymous?: boolean },
+    ) => Effect.Effect<boolean>;
+    readonly flush: Effect.Effect<void>;
+    readonly recordOwners: (
+      owners: ReadonlyArray<TelemetryOwner>,
+      observedBy: "server" | "client",
+    ) => Effect.Effect<void>;
+    readonly watchOwners: (
+      owners: ReadonlyArray<TelemetryOwner>,
+      observedBy: "server" | "client",
+    ) => Effect.Effect<void>;
+  }
+>()("t3/telemetry/AnalyticsService") {}
 
-export const make = Effect.succeed(AnalyticsService.of({
-  status: Effect.succeed(status),
-  statusChanges: Stream.make(status),
-  setTier: ({ tier }) =>
-    tier === "off"
-      ? Effect.succeed(status)
-      : Effect.fail(new TelemetryLockedError({
-          effectiveTier: status.effectiveTier,
-          lockedBy: status.lockedBy,
-          lockDetail: status.lockDetail,
-        })),
-  recordError: () => Effect.succeed(false),
-  record: () => Effect.succeed(false),
-  flush: Effect.void,
-  recordOwners: () => Effect.void,
-  watchOwners: () => Effect.void,
-}));
-export const layer = Layer.effect(AnalyticsService, make);
+export const layer = Layer.succeed(
+  AnalyticsService,
+  AnalyticsService.of({
+    status: Effect.succeed(status),
+    statusChanges: Stream.make(status),
+    setTier: Effect.fn("AnalyticsService.setTier")(function* ({
+      tier,
+    }: ServerSetTelemetryTierInput): Effect.fn.Return<ServerTelemetryStatus, TelemetryLockedError> {
+      if (tier === "off") return status;
+      return yield* new TelemetryLockedError({
+        effectiveTier: status.effectiveTier,
+        lockedBy: status.lockedBy,
+        lockDetail: status.lockDetail,
+      });
+    }),
+    recordError: Effect.fn("AnalyticsService.recordError")(
+      (_report: AnalyticsErrorReport): Effect.Effect<boolean> => Effect.succeed(false),
+    ),
+    record: Effect.fn("AnalyticsService.record")(
+      (
+        _event: string,
+        _properties?: Readonly<Record<string, unknown>>,
+        _options?: { readonly anonymous?: boolean },
+      ): Effect.Effect<boolean> => Effect.succeed(false),
+    ),
+    flush: Effect.void,
+    recordOwners: Effect.fn("AnalyticsService.recordOwners")(
+      (
+        _owners: ReadonlyArray<TelemetryOwner>,
+        _observedBy: "server" | "client",
+      ): Effect.Effect<void> => Effect.void,
+    ),
+    watchOwners: Effect.fn("AnalyticsService.watchOwners")(
+      (
+        _owners: ReadonlyArray<TelemetryOwner>,
+        _observedBy: "server" | "client",
+      ): Effect.Effect<void> => Effect.void,
+    ),
+  }),
+);

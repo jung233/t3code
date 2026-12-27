@@ -25,15 +25,7 @@ const { test } = Test.make({
   state: inMemoryState(),
 });
 
-const clientConfig = (token: string) => ({
-  url: "https://relay.example.com",
-  mobileTracingUrl: "https://axiom.example.com/v1/traces",
-  mobileTracingDataset: "relay-traces",
-  mobileTracingToken: `mobile-${token}`,
-  clientTracingUrl: "https://axiom.example.com/v1/traces",
-  clientTracingDataset: "relay-traces",
-  clientTracingToken: `client-${token}`,
-});
+const clientConfig = { url: "https://relay.example.com" };
 
 describe("PublishClientConfig", () => {
   test.provider("writes the env file on deploy and skips an unchanged redeploy", (stack) =>
@@ -49,22 +41,19 @@ describe("PublishClientConfig", () => {
         ),
       );
 
-      yield* stack.deploy(PublishClientConfig(clientConfig("v1"))).pipe(configured);
+      yield* stack.deploy(PublishClientConfig(clientConfig)).pipe(configured);
       const first = yield* fs.readFileString(target);
-      expect(first).toContain("KEEP=yes\n");
-      expect(first).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
-      expect(first).toContain("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=client-v1\n");
-      expect(first).toContain("T3CODE_MOBILE_OTLP_TRACES_TOKEN=mobile-v1\n");
+      expect(first).toBe("KEEP=yes\nT3CODE_RELAY_URL=https://relay.example.com\n");
 
       yield* fs.writeFileString(target, `${first}MANUAL=1\n`);
-      yield* stack.deploy(PublishClientConfig(clientConfig("v1"))).pipe(configured);
+      yield* stack.deploy(PublishClientConfig(clientConfig)).pipe(configured);
       expect(yield* fs.readFileString(target)).toContain("MANUAL=1\n");
 
-      yield* stack.deploy(PublishClientConfig(clientConfig("v2"))).pipe(configured);
+      yield* stack
+        .deploy(PublishClientConfig({ url: "https://next.example.com" }))
+        .pipe(configured);
       const third = yield* fs.readFileString(target);
-      expect(third).toContain("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=client-v2\n");
-      expect(third).not.toContain("client-v1");
-      expect(third).toContain("KEEP=yes\n");
+      expect(third).toBe("KEEP=yes\nT3CODE_RELAY_URL=https://next.example.com\nMANUAL=1\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -75,7 +64,7 @@ describe("PublishClientConfig", () => {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
       const target = path.join(dir, "client.env");
       const exit = yield* stack
-        .deploy(PublishClientConfig({ ...clientConfig("v1"), url: undefined }))
+        .deploy(PublishClientConfig({ url: undefined }))
         .pipe(
           Effect.provide(
             ConfigProvider.layer(
@@ -99,8 +88,7 @@ describe("PublishClientConfig", () => {
       const exit = yield* stack
         .deploy(
           PublishClientConfig({
-            ...clientConfig("v1"),
-            clientTracingDataset: "relay-traces\nINJECTED=1",
+            url: "https://relay.example.com\nINJECTED=1",
           }),
         )
         .pipe(

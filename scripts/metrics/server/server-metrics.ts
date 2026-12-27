@@ -36,7 +36,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2RpcSchemas } from "@t3tools/contracts/orchestrationV2";
 import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -1216,7 +1216,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   /** Sees every item a thread subscription delivers, the snapshot included. */
   onThreadItem: (
     threadId: string,
-    item: OrchestrationV2ThreadStreamItem,
+    item: typeof OrchestrationV2RpcSchemas.subscribeThread.output.Type,
   ) => Effect.Effect<void> = () => Effect.void,
   /** How long the server may go silent before the client drops the connection or a report fails. */
   pingTimeout?: Duration.Input,
@@ -1342,6 +1342,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
           acceptCompactTurnItems: true,
           acceptCompactIds: true,
           acceptDedupedBodies: true,
+          acceptSpeed: true,
         }),
         synchronized,
         (item) => onThreadItem(threadId, item),

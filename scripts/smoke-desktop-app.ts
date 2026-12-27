@@ -17,8 +17,10 @@ const FIXTURE_DB = NodePath.join(import.meta.dirname, "fixtures/desktop-launch/s
 const THREAD_TITLE = "Release launch check";
 const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
-const updateTarget = process.env.RUNNER_ENVIRONMENT === "github-hosted"
-  ? process.env.T3CODE_CHECK_BRANCH_UPGRADE : undefined;
+const updateTarget =
+  process.env.RUNNER_ENVIRONMENT === "github-hosted"
+    ? process.env.T3CODE_CHECK_BRANCH_UPGRADE
+    : undefined;
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -117,23 +119,33 @@ try {
     await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
     if (updateTarget) {
       step = "checking the packaged update feed";
-      const read = () => page.evaluate(() =>
-        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.getUpdateState());
+      const read = () =>
+        page.evaluate(() =>
+          (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.getUpdateState(),
+        );
       const before = await read();
-      console.log("Installed", before.currentVersion, "channel", before.channel, "status", before.status);
+      console.log(
+        "Installed",
+        before.currentVersion,
+        "channel",
+        before.channel,
+        "status",
+        before.status,
+      );
       if (!before.enabled || before.currentVersion !== process.env.T3CODE_CHECK_BRANCH_BASE) {
         throw new Error(before.message ?? "Unexpected initial version");
       }
       await page.evaluate(() =>
-        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.checkForUpdate());
+        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.checkForUpdate(),
+      );
       const offered = before.currentVersion.endsWith("-raymond-branch")
         ? updateTarget.replace(/-raymond-branch-\d+\.\d+$/, "-raymond-branch")
         : updateTarget;
       let asked = false;
-      const deadline = Date.now() + 6 * 60_000;
+      const deadline = AbortSignal.timeout(6 * 60_000);
       for (;;) {
         const state = await read();
-        if (state.status === "error" || state.status === "disabled" || Date.now() >= deadline) {
+        if (state.status === "error" || state.status === "disabled" || deadline.aborted) {
           throw new Error(state.status + " " + (state.message ?? "Update unavailable"));
         }
         if (state.availableVersion && state.availableVersion !== offered) {
@@ -144,19 +156,28 @@ try {
           asked = true;
           step = "downloading the fork release in electron-updater";
           await page.evaluate(() =>
-            (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.downloadUpdate());
+            (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.downloadUpdate(),
+          );
         }
         await NodeTimersPromises.setTimeout(1000);
       }
       console.log("Verified packaged update download", updateTarget);
       step = "installing the downloaded update";
       const exited = new Promise<void>((resolve) => child?.once("exit", () => resolve()));
-      const install = page.evaluate((version) =>
-        (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.installUpdate(version), offered);
-      const closed = install.then((result) => {
-        if (!result.accepted) throw new Error(result.state.message ?? "Update declined");
-        return exited;
-      }, () => exited);
+      const install = page.evaluate(
+        (version) =>
+          (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge.installUpdate(
+            version,
+          ),
+        offered,
+      );
+      const closed = install.then(
+        (result) => {
+          if (!result.accepted) throw new Error(result.state.message ?? "Update declined");
+          return exited;
+        },
+        () => exited,
+      );
       await Promise.race([
         closed,
         NodeTimersPromises.setTimeout(90_000, undefined, { ref: false }).then(() => {
@@ -164,19 +185,32 @@ try {
         }),
       ]);
     }
-    if (process.env.T3CODE_VERIFY_EMBEDDED === "1" && process.env.RUNNER_ENVIRONMENT === "github-hosted") {
+    if (
+      process.env.T3CODE_VERIFY_EMBEDDED === "1" &&
+      process.env.RUNNER_ENVIRONMENT === "github-hosted"
+    ) {
       step = "checking Windows display power and notification controls";
-      await page.evaluate(() => { window.location.hash = "/settings/general"; });
-      const wake = page.getByRole("switch", { name: "Allow notifications to wake the display", exact: true });
+      await page.evaluate(() => {
+        window.location.hash = "/settings/general";
+      });
+      const wake = page.getByRole("switch", {
+        name: "Allow notifications to wake the display",
+        exact: true,
+      });
       await wake.waitFor({ timeout: STEP_TIMEOUT_MS });
-      if (await wake.isChecked()) throw new Error("Expected sleeping displays to stay asleep by default");
+      if (await wake.isChecked())
+        throw new Error("Expected sleeping displays to stay asleep by default");
       await wake.click({ timeout: STEP_TIMEOUT_MS });
-      await page.locator('[aria-label="Allow notifications to wake the display"][aria-checked="true"]').waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page
+        .locator('[aria-label="Allow notifications to wake the display"][aria-checked="true"]')
+        .waitFor({ timeout: STEP_TIMEOUT_MS });
       const displayPower = await page.evaluate(() => {
         const bridge = (window as unknown as { desktopBridge: DesktopBridge }).desktopBridge;
         if (!bridge.onDisplayPowerChange) throw new Error("Missing display power listener");
         let power = "waiting for a Windows power event";
-        const stop = bridge.onDisplayPowerChange((awake) => { power = awake ? "awake" : "sleeping"; });
+        const stop = bridge.onDisplayPowerChange((awake) => {
+          power = awake ? "awake" : "sleeping";
+        });
         stop();
         return power;
       });
@@ -184,7 +218,9 @@ try {
       await wake.click({ timeout: STEP_TIMEOUT_MS });
       console.log("Packaged Windows notification wake control and power bridge verified.");
       step = "opening the embedded network controls in Sharing & access";
-      await page.evaluate(() => { window.location.hash = "/settings/access"; });
+      await page.evaluate(() => {
+        window.location.hash = "/settings/access";
+      });
       const toggle = page.getByRole("switch", { name: "Embedded Tailscale", exact: true });
       await toggle.waitFor({ timeout: STEP_TIMEOUT_MS });
       const system = page.getByRole("switch", { name: "Reuse system Tailscale", exact: true });
@@ -192,24 +228,36 @@ try {
       if (await toggle.isChecked()) throw new Error("Expected opt-in on a new installation");
       await toggle.click({ timeout: STEP_TIMEOUT_MS });
       step = "checking the login prompt and private helper";
-      await page.getByText("Sign in to your existing tailnet.", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page
+        .getByText("Sign in to your existing tailnet.", { exact: true })
+        .waitFor({ timeout: STEP_TIMEOUT_MS });
       if (await system.isEnabled()) throw new Error("Tailscale modes must be exclusive");
-      await page.getByRole("button", { name: "Sign in", exact: true }).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page
+        .getByRole("button", { name: "Sign in", exact: true })
+        .first()
+        .waitFor({ timeout: STEP_TIMEOUT_MS });
       await page.evaluate(async () => {
         type Bridge = {
-          meshCommand: (command: { action: "status" | "enable" | "disable" }) =>
-            Promise<{ phase: string; enabled: boolean; loginUrl?: string; error?: string }>;
+          meshCommand: (command: {
+            action: "status" | "enable" | "disable";
+          }) => Promise<{ phase: string; enabled: boolean; loginUrl?: string; error?: string }>;
         };
         const bridge = (window as unknown as { desktopBridge: Bridge }).desktopBridge;
         const state = await bridge.meshCommand({ action: "status" });
-        if (!state.enabled || state.phase !== "login" || !state.loginUrl ||
-            new URL(state.loginUrl).origin !== "https://login.tailscale.com") {
+        if (
+          !state.enabled ||
+          state.phase !== "login" ||
+          !state.loginUrl ||
+          new URL(state.loginUrl).origin !== "https://login.tailscale.com"
+        ) {
           throw new Error("Embedded sign-in state " + state.phase + " " + (state.error ?? ""));
         }
       });
       step = "checking shutdown from Sharing & access";
       await toggle.click({ timeout: STEP_TIMEOUT_MS });
-      await page.getByText("Use a private node just for this app.", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+      await page
+        .getByText("Use a private node just for this app.", { exact: true })
+        .waitFor({ timeout: STEP_TIMEOUT_MS });
       if (await toggle.isChecked()) throw new Error("Expected the private node to stop");
       console.log("Packaged desktop bridge, opt-in, sign-in prompt and shutdown verified.");
     }

@@ -1103,6 +1103,7 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
 
 // Loose files slow NSIS installs. Web assets over LARGE_ASSET_BYTES count toward this too.
 export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 90;
+const bundlesMeshHost = (version: string) => /-(?:233|raymond-branch(?:-\d+\.\d+)?)$/.test(version);
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
@@ -2896,7 +2897,9 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
 });
 
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
-  return /-nightly\.\d{8}\.\d+(?:-233|-raymond-branch(?:-\d+\.\d+)?)?$/.test(version) ? "nightly" : "latest";
+  return /-nightly\.\d{8}\.\d+(?:-233|-raymond-branch(?:-\d+\.\d+)?)?$/.test(version)
+    ? "nightly"
+    : "latest";
 }
 
 export function isDesktopPreviewVersion(version: string): boolean {
@@ -2964,7 +2967,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const buildConfig: Record<string, unknown> = {
     ...(platform === "win" && /-(?:233|raymond-branch(?:-\d+\.\d+)?)$/.test(version)
       ? {}
-      : { afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs") }),
+      : {
+          afterPack: (yield* Path.Path).join(
+            yield* RepoRoot,
+            "scripts/prepare-server-compile-cache.cjs",
+          ),
+        }),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
@@ -3005,7 +3013,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
-      ...(platform === "win" && /-(?:233|raymond-branch(?:-\d+\.\d+)?)$/.test(version)
+      ...(platform === "win" && bundlesMeshHost(version)
         ? [{ from: "apps/desktop/prod-resources/mesh-host.exe", to: "mesh-host.exe" }]
         : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
@@ -3015,11 +3023,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
   buildConfig.publish = null;
   if (/-raymond-branch(?:-\d+\.\d+)?$/.test(version)) {
-    buildConfig.publish = [{
-      provider: "generic",
-      url: "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/desktop/",
-      channel: updateChannel,
-    }];
+    buildConfig.publish = [
+      {
+        provider: "generic",
+        url: "https://raw.githubusercontent.com/jung233/t3code/raymond-updates/desktop/",
+        channel: updateChannel,
+      },
+    ];
   } else if (!isDesktopPreviewVersion(version) && !version.endsWith("-233")) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
@@ -3557,6 +3567,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   readonly stageDistDir: string;
   readonly appExecutableName: string;
   readonly targetArch: typeof BuildArch.Type;
+  readonly expectMeshHost?: boolean;
   readonly expectWslRuntime?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
@@ -3633,6 +3644,9 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles.push(`${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/${unpackedFile}`);
     }
   }
+  if (input.expectMeshHost && !(yield* isFile(path.join(resourcesDir, "mesh-host.exe")))) {
+    missingFiles.push("mesh-host.exe");
+  }
   if (missingFiles.length > 0) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "unpacked-native-missing",
@@ -3641,13 +3655,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  if (/-(?:233|raymond-branch(?:-\d+\.\d+)?)$/.test(input.appVersion) && !(yield* isFile(path.join(resourcesDir, "mesh-host.exe")))) {
-    return yield* new WindowsPackagedPayloadValidationError({
-      reason: "unpacked-native-missing",
-      packagedAppDir,
-      missingFiles: ["mesh-host.exe"],
-    });
-  }
   const resourceMonitorPath = path.join(
     resourcesDir,
     "resource-monitor",
@@ -4469,6 +4476,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
       targetArch: options.arch,
+      expectMeshHost: bundlesMeshHost(appVersion),
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,

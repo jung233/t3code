@@ -913,7 +913,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "notifications-wake-display",
     title: msg("Allow notifications to wake the display"),
     to: "/settings/general",
-    searchTerms: [msg("windows screen sleep notification wake monitor popup 唤醒 显示器 息屏 通知")],
+    searchTerms: [msg("windows screen sleep notification wake monitor popup")],
     desktopOnly: true,
     windowsOnly: true,
   },
