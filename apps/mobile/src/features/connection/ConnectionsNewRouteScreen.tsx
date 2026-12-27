@@ -211,7 +211,12 @@ function PairingForm({
     setTunnel(null);
     onChangeConnectionPairingUrl(pairingUrl);
     try {
-      if (!(await approveMeshRoute(pairingUrl, setTunnel, () => mountedRef.current))) {
+      if (!(await approveMeshRoute(pairingUrl, setTunnel, () => mountedRef.current, {
+        title: gt`Trust paired key?`,
+        message: (host) => gt`Trust the paired public key for TLS over the local network and Tailscale at ${{ host }}.`,
+        cancel: gt`Cancel`,
+        allow: gt`Trust host`,
+      }))) {
         if (mountedRef.current) setIsSubmitting(false);
         return;
       }

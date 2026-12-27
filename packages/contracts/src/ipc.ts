@@ -527,7 +527,19 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
 ]);
 
 export const MeshCommand = Schema.Struct({
-  action: Schema.Literals(["status", "enable", "reuse", "disable", "login", "logout", "approve", "deny", "revoke"]),
+  action: Schema.Literals([
+    "status",
+    "enable",
+    "reuse",
+    "disable",
+    "login",
+    "logout",
+    "approve",
+    "deny",
+    "revoke",
+    "allow-lan",
+    "deny-lan",
+  ]),
   id: Schema.optionalKey(Schema.String),
 });
 export type MeshCommand = typeof MeshCommand.Type;
@@ -539,6 +551,11 @@ export const MeshStatus = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
   loginUrl: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
+  lan: Schema.optionalKey(Schema.Array(Schema.Struct({
+    ip: Schema.String,
+    enabled: Schema.Boolean,
+    listening: Schema.Boolean,
+  }))),
   peers: Schema.Array(Schema.Struct({
     id: Schema.String,
     name: Schema.String,

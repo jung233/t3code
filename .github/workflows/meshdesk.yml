@@ -72,7 +72,7 @@ jobs:
           cache-dependency-path: packages/mesh/go.mod
       - name: Pair two app nodes through an isolated test control server
         working-directory: packages/mesh
-        run: go test -mod=mod -tags meshcheck,ts_omit_logtail -run '^TestPrivateTailnetPairing$' -count=1 -timeout=3m -v ./cmd/mesh-host
+        run: go test -mod=mod -tags meshcheck,ts_omit_logtail -run '^(TestPrivateTailnetPairing|TestLANPairedTransport)$' -count=1 -timeout=3m -v ./cmd/mesh-host
       - uses: ./.github/actions/setup-ci-deps
         if: always()
         with:
@@ -202,7 +202,7 @@ jobs:
         run: |
           (cd packages/client-runtime && vp test run src/connection/tunnel.test.ts src/connection/presentation.test.ts)
           (cd apps/desktop && vp test run src/window/WindowsDisplayPower.test.ts)
-          (cd apps/web && vp test run src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts)
+          (cd apps/web && vp test run src/components/sleepingDisplayNotifications.test.ts src/components/ThreadNotificationCoordinator.logic.test.ts src/lib/moveDraftToProject.test.ts src/hooks/useHandleNewThread.test.ts)
       - name: Build desktop and web
         env:
           APP_VERSION: ${{ env.DESKTOP_VERSION }}
@@ -385,7 +385,7 @@ jobs:
       - name: Generate Android project
         working-directory: apps/mobile
         run: |
-          vp test run src/connection/mesh-recovery-policy.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts src/features/threads/HtmlRenderWebView.test.tsx
+          vp test run src/connection/mesh-recovery-policy.test.ts src/features/connection/mesh-route-info.test.ts src/lib/attachmentUpload.test.ts src/lib/attachmentDownload.test.ts src/features/observability/tracing.test.ts src/features/settings/environment-maintenance.test.ts src/lib/markdownMedia.test.ts src/features/threads/HtmlRenderWebView.test.tsx
           pnpm exec expo prebuild --clean --platform android --no-install
 
       - name: Build self-contained Release APK

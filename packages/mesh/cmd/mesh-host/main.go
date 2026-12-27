@@ -51,6 +51,7 @@ func (p *peer) bind(grant string) {
 	p.Allowed = true
 }
 type state struct {
+	LAN []lanEntry `json:"lan,omitempty"`
 	Phase    string `json:"phase"`
 	URL      string `json:"url,omitempty"`
 	LoginURL string `json:"loginUrl,omitempty"`
@@ -62,6 +63,8 @@ type command struct {
 	ID     string `json:"id"`
 }
 type gate struct {
+	lan lanService
+	enableLAN bool
 	sync.Mutex
 	server *tsnet.Server
 	system *local.Client
@@ -123,6 +126,10 @@ func (g *gate) save() error {
 func (g *gate) update(cmd command) {
 	g.Lock()
 	defer g.Unlock()
+	if cmd.Action == "allow-lan" || cmd.Action == "deny-lan" {
+		g.setLANAccess(cmd.ID, cmd.Action == "allow-lan")
+		return
+	}
 	p, ok := g.peers[cmd.ID]
 	if !ok {
 		g.emit()
@@ -227,6 +234,12 @@ func (g *gate) wrap(next http.Handler, host string) http.Handler {
 			http.Error(w, "Approve this device in Sharing & access on the host, then retry.", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == node.LANDiscovery {
+			invite := g.invite(p)
+			g.Unlock()
+			serveInvite(w, r, invite)
+			return
+		}
 		g.conns[conn] = id
 		g.Unlock()
 		r.Header.Set("X-T3-Mesh-Grant", p.Grant)
@@ -268,6 +281,7 @@ func (g *gate) serve(ctx context.Context, upstream *url.URL) error {
 	if st.Self == nil || st.Self.ID == "" {
 		return errors.New("Waiting for a tailnet device identity. Retry after approval.")
 	}
+	g.systemID = string(st.Self.ID)
 	host := strings.ToLower(strings.TrimSuffix(st.Self.DNSName, "."))
 	scheme := "https://"
 	var ln net.Listener
@@ -296,8 +310,11 @@ func (g *gate) serveListener(ctx context.Context, upstream *url.URL, scheme, hos
 		Handler: g.wrap(proxy, host), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connKey{}, c) },
 	}
+	localCtx, stopLocal := context.WithCancel(ctx)
+	defer stopLocal()
 	g.Lock()
 	g.state = state{Phase: "online", URL: scheme + host}
+	if g.enableLAN { go g.serveLAN(localCtx, host, proxy) }
 	g.emit()
 	g.Unlock()
 	return srv.Serve(ln)
@@ -333,7 +350,7 @@ func main() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	g := &gate{peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
+	g := &gate{enableLAN:true, peers: map[string]peer{}, conns: map[net.Conn]string{}, out: json.NewEncoder(os.Stdout)}
 	g.state.Phase = "starting"
 	scan := bufio.NewScanner(os.Stdin)
 	if !scan.Scan() { return }

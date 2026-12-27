@@ -287,16 +287,16 @@ async function uploadFileBytes(
       };
       const mimeType = composerAttachmentWireMimeType(attachment);
       const target = new URL(url);
-      const mesh =
-        isComposerImageAttachment(attachment) &&
-        (target.hostname.endsWith(".t3mesh.invalid") || target.hostname.endsWith(".ts.net"));
-      const network = mesh
+      const meshHost =
+        target.hostname.endsWith(".t3mesh.invalid") || target.hostname.endsWith(".ts.net");
+      const network = meshHost
         ? (await import("expo")).requireOptionalNativeModule<{
             isEnabled(): boolean;
             status(): Promise<string>;
           }>("MeshNetwork")
         : null;
-      if (network && (target.hostname.endsWith(".t3mesh.invalid") || network.isEnabled())) {
+      if (target.hostname.endsWith(".t3mesh.invalid") || network?.isEnabled()) {
+        if (!network) throw new Error("Private upload route unavailable.");
         const route: { enabled: boolean; hosts: string[] } = JSON.parse(await network.status());
         if (
           !route.enabled ||

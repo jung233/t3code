@@ -55,14 +55,17 @@ function supervisorState(overrides: Partial<SupervisorConnectionState>): Supervi
 }
 
 describe("connection presentation", () => {
-  it("distinguishes tunnel discovery, application handshake and retry", () => {
+  it("distinguishes connection checking, local access, tunnel access, and retry", () => {
     const text = (stage: SupervisorConnectionState["stage"], retry = false) =>
       connectionStatusText(presentConnectionState(
         supervisorState({ stage, phase: retry ? "backoff" : "connecting" }),
       ));
-    expect(text("tunnel")).toBe("Tunnel establishing…");
-    expect(text("tunnel-ready")).toBe("Tunnel established. T3 connecting…");
-    expect(text("tunnel-opening")).toBe("Tunnel established. T3 connecting…");
+    expect(text("tunnel")).toBe("Checking connection…");
+    expect(text("local-ready")).toBe("Local network, T3 connecting…");
+    expect(text("local-opening")).toBe("Local network, T3 connecting…");
+    expect(text("local-synchronizing")).toBe("Local network, T3 connecting…");
+    expect(text("tunnel-ready")).toBe("Tunnel established, T3 connecting…");
+    expect(text("tunnel-opening")).toBe("Tunnel established, T3 connecting…");
     expect(text("tunnel-synchronizing")).toBe("Tunnel established. Syncing T3…");
     expect(text("tunnel-ready", true)).toBe("Tunnel established. Retrying T3…");
     expect(text("tunnel-login")).toContain("Sign in to Tailscale");

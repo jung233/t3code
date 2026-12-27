@@ -1649,10 +1649,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const statusEntry = rowStatus && tunnel && (status === "connecting" || status === "reconnecting")
     ? {
         ...rowStatus,
-        label: tunnel === "discovering" ? msg("Tunnel establishing…")
+        label: tunnel === "checking" ? msg("Checking connection…")
+          : tunnel === "localConnecting" ? msg("Local network, T3 connecting…")
           : tunnel === "login" ? msg("Sign in to Tailscale")
           : tunnel === "syncing" ? msg("Syncing T3…")
-          : tunnel === "retrying" ? msg("Retrying T3…") : msg("T3 connecting…"),
+          : tunnel === "retrying" ? msg("Retrying T3…") : msg("Tunnel established, T3 connecting…"),
       }
     : rowStatus;
   const statusLabel = statusEntry && {

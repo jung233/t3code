@@ -1978,7 +1978,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         desired: failedIntent.desired,
         network: failedIntent.network,
         phase: "backoff",
-        stage: failedStage?.startsWith("tunnel") ? failedStage : null,
+        stage: failedStage?.startsWith("tunnel") || failedStage?.startsWith("local") ? failedStage : null,
         attempt,
         generation,
         lastFailure: latestFailure,

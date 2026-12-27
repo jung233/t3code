@@ -258,6 +258,9 @@ class MeshNetworkModule : Module() {
       BranchUpdater.install(requireNotNull(appContext.reactContext), version)
     }
     AsyncFunction("status") { MeshRoute.status() }
+    AsyncFunction("refreshLan") { host: String -> Mesh.refreshLan(host) }
+    AsyncFunction("routeInfo") { host: String -> Mesh.routeInfo(host) }
+    AsyncFunction("allowLan") { host: String, ip: String -> Mesh.allowLAN(host, ip) }
     Function("isEnabled") { MeshRoute.isEnabled() }
     AsyncFunction("probe") { host: String, promise: Promise -> MeshRoute.probe(host, promise) }
     AsyncFunction("recover") { port: Int -> MeshRoute.recover(port) }

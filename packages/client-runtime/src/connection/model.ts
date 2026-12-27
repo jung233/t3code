@@ -197,6 +197,9 @@ export type ConnectionAttemptStage =
   | "tunnel-ready"
   | "tunnel-opening"
   | "tunnel-synchronizing"
+  | "local-ready"
+  | "local-opening"
+  | "local-synchronizing"
   | "opening"
   | "synchronizing";
 

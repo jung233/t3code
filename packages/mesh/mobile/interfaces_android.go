@@ -49,6 +49,11 @@ func SetInterfaces(data, defaultRoute, gateway string) error {
 		}
 		list = append(list, entry)
 	}
+	var local []string
+	for _, row := range rows {
+		if !row.Loopback && row.Name == defaultRoute { local = append(local, row.Addresses...) }
+	}
+	changed := setLocalSubnets(local)
 	interfaces.Lock()
 	interfaces.current = list
 	interfaces.Unlock()
@@ -56,8 +61,9 @@ func SetInterfaces(data, defaultRoute, gateway string) error {
 	netmon.UpdateLastKnownDefaultGateway(gateway)
 	mu.Lock()
 	defer mu.Unlock()
-	if c := current; c != nil && c.status.Phase == "online" {
-		c.probes = nil
+	if c := current; c != nil {
+		if changed { c.networkChangedLocked() }
+		if c.status.Phase != "online" { return nil }
 		if monitor, ok := c.server.Sys().NetMon.GetOK(); ok { monitor.InjectEvent() }
 	}
 	return nil

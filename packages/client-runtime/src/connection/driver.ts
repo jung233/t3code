@@ -530,7 +530,8 @@ export const make = Effect.gen(function* () {
       Effect.fnUntraced(function* (route) {
         const url = routeHttpBaseUrl(route);
         const probe = url === null ? undefined : probeTunnel(url);
-        const tunneled = probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute));
+        const tunnelRoute = probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute));
+        const tunneled = tunnelRoute !== false;
         if (!tunneled) yield* reportProgress({ stage: "preparing" });
         // Count only T3 work. A network change can make the second Ping wait
         // for a new path, which has its own discovery and cancellation policy.
@@ -546,15 +547,22 @@ export const make = Effect.gen(function* () {
             : undefined;
         const session = yield* Effect.gen(function* () {
           // Authentication can span a network change. A fresh native result shares a recent ping.
-          const ready = tunneled && probe !== undefined &&
+          const readyRoute = tunneled && probe !== undefined &&
             (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
-          yield* reportProgress({ stage: ready ? "tunnel-opening" : "opening", prepared });
+          const ready = readyRoute !== false;
+          const openingStage: ConnectionAttemptStage = ready
+            ? readyRoute === "local" ? "local-opening" : "tunnel-opening"
+            : "opening";
+          yield* reportProgress({ stage: openingStage, prepared });
           const connect = sessions.connect(prepared);
           const opened = yield* ready
             ? withinTunnelDial(connect.pipe(Effect.tap((socket) => socket.opened ?? Effect.void)), remaining)
             : connect;
+          const synchronizingStage: ConnectionAttemptStage = ready
+            ? readyRoute === "local" ? "local-synchronizing" : "tunnel-synchronizing"
+            : "synchronizing";
           yield* reportProgress({
-            stage: ready ? "tunnel-synchronizing" : "synchronizing",
+            stage: synchronizingStage,
             prepared,
             session: opened,
           });

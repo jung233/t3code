@@ -15,6 +15,22 @@ let config: { dir: string; exe: string; url: string; flag: string } | undefined;
 let child: Child | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 
+function isPrivateIPv4(ip: string) {
+  const match = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/u.exec(
+    ip,
+  );
+  if (!match) return false;
+  const first = Number(match[1]);
+  const second = Number(match[2]);
+  const octets = match.slice(1).map(Number);
+  if (octets.some((octet) => octet > 255)) return false;
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168)
+  );
+}
+
 export function enabled() {
   return state.enabled;
 }
@@ -22,37 +38,67 @@ export function enabled() {
 function start(system = false) {
   if (!config || child) return;
   mkdirSync(config.dir, { recursive: true, mode: 0o700 });
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("Unlock Windows credential storage to continue.");
+  if (!safeStorage.isEncryptionAvailable())
+    throw new Error("Unlock Windows credential storage to continue.");
   const keyPath = join(config.dir, system ? "system.key" : "network.key");
   if (!existsSync(keyPath)) {
-    writeFileSync(keyPath, safeStorage.encryptString(randomBytes(32).toString("base64")), { flag: "wx", mode: 0o600 });
+    writeFileSync(keyPath, safeStorage.encryptString(randomBytes(32).toString("base64")), {
+      flag: "wx",
+      mode: 0o600,
+    });
   }
   const key = safeStorage.decryptString(readFileSync(keyPath));
   writeFileSync(config.flag, system ? "system" : "1", { mode: 0o600 });
   state = { enabled: true, system, phase: "starting", peers: [] };
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-    /^(systemroot|windir|temp|tmp|localappdata|appdata|userprofile|programdata|homedrive|homepath|path)$/iu.test(k),
-  ));
-  const proc = spawn(config.exe, ["--state", config.dir, "--upstream", config.url, ...(system ? ["--system"] : [])], {
-    windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env,
-  });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) =>
+      /^(systemroot|windir|temp|tmp|localappdata|appdata|userprofile|programdata|homedrive|homepath|path)$/iu.test(
+        k,
+      ),
+    ),
+  );
+  const proc = spawn(
+    config.exe,
+    ["--state", config.dir, "--upstream", config.url, ...(system ? ["--system"] : [])],
+    {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+      env,
+    },
+  );
   child = proc;
   function failed() {
     if (child !== proc) return;
     child = undefined;
-    state = { ...state, phase: "error", error: state.error ?? "The private link stopped. Retry to reconnect.", peers: [] };
+    state = {
+      ...state,
+      phase: "error",
+      error: state.error ?? "The private link stopped. Retry to reconnect.",
+      ...(state.lan && { lan: state.lan.map((address) => ({ ...address, listening: false })) }),
+      peers: [],
+    };
   }
   proc.once("error", failed);
   proc.once("exit", failed);
-  proc.stdin.on("error", () => { if (child === proc) proc.kill(); });
+  proc.stdin.on("error", () => {
+    if (child === proc) proc.kill();
+  });
   proc.stdin.write(key + "\n");
   const lines = createInterface({ input: proc.stdout });
   lines.on("line", (line) => {
     if (child !== proc) return;
     try {
-      const reply = Schema.decodeUnknownSync(MeshStatus)({ ...JSON.parse(line), enabled: true, system });
-      if (reply.url && !/^https:\/\/[a-z0-9.-]+\.ts\.net$/u.test(reply.url) &&
-          !/^http:\/\/[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid$/u.test(reply.url)) throw new Error();
+      const reply = Schema.decodeUnknownSync(MeshStatus)({
+        ...JSON.parse(line),
+        enabled: true,
+        system,
+      });
+      if (
+        reply.url &&
+        !/^https:\/\/[a-z0-9.-]+\.ts\.net$/u.test(reply.url) &&
+        !/^http:\/\/[a-z2-7]{52}\.n[0-9a-f]{24}\.t3mesh\.invalid$/u.test(reply.url)
+      )
+        throw new Error();
       state = reply;
     } catch {
       proc.kill();
@@ -60,15 +106,23 @@ function start(system = false) {
   });
 }
 
-export function initialize(stateDir: string, resources: string, port: number, systemServe: boolean) {
+export function initialize(
+  stateDir: string,
+  resources: string,
+  port: number,
+  systemServe: boolean,
+) {
   const dir = join(stateDir, "meshdesk-network");
   const exe = join(resources, "mesh-host.exe");
   if (!existsSync(exe) || !Number.isInteger(port) || port <= 0) return;
   config = { dir, exe, url: `http://127.0.0.1:${port}`, flag: join(dir, "enabled") };
   state = off;
   if (!systemServe && existsSync(config.flag)) {
-    try { start(readFileSync(config.flag, "utf8").trim() === "system"); }
-    catch { state = { ...off, phase: "error", error: "Check the private network state folder." }; }
+    try {
+      start(readFileSync(config.flag, "utf8").trim() === "system");
+    } catch {
+      state = { ...off, phase: "error", error: "Check the private network state folder." };
+    }
   }
 }
 
@@ -79,7 +133,10 @@ async function stop(logout: boolean) {
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(() => proc.kill(), logout ? 7500 : 2500);
-    proc.once("close", () => { clearTimeout(timer); resolve(); });
+    proc.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
     proc.stdin.end(JSON.stringify({ action: logout ? "logout" : "stop" }) + "\n");
   });
 }
@@ -122,6 +179,17 @@ async function execute(input: MeshCommand, systemServe: boolean): Promise<MeshSt
       }
       break;
     }
+    case "allow-lan":
+    case "deny-lan":
+      if (
+        !input.id ||
+        !isPrivateIPv4(input.id) ||
+        !state.lan?.some((address) => address.ip === input.id)
+      ) {
+        return state;
+      }
+      child?.stdin.write(JSON.stringify(input) + "\n");
+      break;
     default:
       if (!input.id || !state.peers.some((peer) => peer.id === input.id)) return state;
       child?.stdin.write(JSON.stringify(input) + "\n");

@@ -475,7 +475,7 @@ function ConnectionsSettingsContent({
   const meshBridge = showsAccess && canManageLocalBackend ? desktopBridge?.meshCommand : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- New node requests originate in the native helper.
   useEffect(() => {
-    if (!meshBridge) return;
+    if (!meshBridge || mesh?.enabled === false) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
@@ -494,6 +494,7 @@ function ConnectionsSettingsContent({
       clearTimeout(timer);
     };
   }, [meshBridge, mesh?.enabled]);
+  const revokeMeshClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
   const changeMesh = async (cmd: MeshCommand) => {
     if (!meshBridge || meshBusy) return;
     setMeshBusy(true);
@@ -506,9 +507,16 @@ function ConnectionsSettingsContent({
             ? [peer.sessionPrefix]
             : [],
         ) ?? [];
-        for (const session of desktopClientSessions) {
+        if (accessEnvironmentId === null) return;
+        for (const session of accessLists?.clientSessions ?? []) {
           if (!session.current && prefixes.some((prefix) => session.sessionId.startsWith(prefix))) {
-            await handleRevokeDesktopClientSession(session.sessionId);
+            const result = await revokeMeshClient({
+              environmentId: accessEnvironmentId,
+              input: { sessionId: session.sessionId },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              throw squashAtomCommandFailure(result);
+            }
           }
         }
       }
@@ -764,7 +772,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     meshBridge && mesh?.enabled && mesh.phase === "online" && mesh.url
       ? {
           id: "meshdesk-embedded:" + mesh.url,
-          provider: { id: "meshdesk", label: "Tailscale · raymond-branch", kind: "private-network", isAddon: false },
+          provider: { id: "meshdesk", label: gt`Tailscale · raymond-branch`, kind: "private-network", isAddon: false },
           label: mesh.system ? gt`Reuse system Tailscale` : gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
           wsBaseUrl: mesh.url.replace(/^http/u, "ws"),
@@ -1391,6 +1399,34 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                           <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: "logout" })}>{mesh.system ? gt`Forget T3 Code devices` : gt`Sign out`}</Button>
                         </div>}
                       />
+                    ) : null}
+                    {mesh.enabled && mesh.lan !== undefined ? (
+                      <>
+                        <SettingsRow
+                          title={gt`LAN access`}
+                          description={mesh.lan.length > 0
+                            ? gt`Choose which private IPv4 addresses accept T3 Code connections.`
+                            : gt`No private IPv4 addresses found.`}
+                        />
+                        {mesh.lan.map((address) => (
+                          <SettingsRow
+                            key={address.ip}
+                            title={address.ip}
+                            description={address.enabled
+                              ? address.listening ? gt`Listening` : gt`Unavailable`
+                              : gt`Disabled`}
+                            control={<Switch
+                              aria-label={gt`Allow connections on ${{ ip: address.ip }}`}
+                              checked={address.enabled}
+                              disabled={meshBusy}
+                              onCheckedChange={(checked) => void changeMesh({
+                                action: checked ? "allow-lan" : "deny-lan",
+                                id: address.ip,
+                              })}
+                            />}
+                          />
+                        ))}
+                      </>
                     ) : null}
                     {mesh.peers.map((peer) =>
                       <SettingsRow

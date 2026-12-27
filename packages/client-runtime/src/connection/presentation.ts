@@ -18,21 +18,25 @@ export type EnvironmentConnectionPhase =
   | "error"
   | "unsupported";
 
-export type TunnelProgress = "discovering" | "login" | "connecting" | "retrying" | "syncing";
+export type TunnelProgress = "checking" | "login" | "localConnecting" | "connecting" | "retrying" | "syncing";
 
 export function tunnelProgressText(progress: TunnelProgress, resolve: M = mSource): string {
   switch (progress) {
-    case "discovering": return resolve(msg("Tunnel establishing…"));
+    case "checking": return resolve(msg("Checking connection…"));
     case "login": return resolve(msg("Sign in to Tailscale to establish the tunnel."));
-    case "connecting": return resolve(msg("Tunnel established. T3 connecting…"));
+    case "localConnecting": return resolve(msg("Local network, T3 connecting…"));
+    case "connecting": return resolve(msg("Tunnel established, T3 connecting…"));
     case "retrying": return resolve(msg("Tunnel established. Retrying T3…"));
     case "syncing": return resolve(msg("Tunnel established. Syncing T3…"));
   }
 }
 
 function tunnelProgress(state: SupervisorConnectionState): { tunnel?: TunnelProgress } {
-  if (state.stage === "tunnel") return { tunnel: "discovering" };
+  if (state.stage === "tunnel") return { tunnel: "checking" };
   if (state.stage === "tunnel-login") return { tunnel: "login" };
+  if (
+    state.stage === "local-ready" || state.stage === "local-opening" || state.stage === "local-synchronizing"
+  ) return { tunnel: "localConnecting" };
   if (state.stage === "tunnel-synchronizing" && state.phase === "connecting") return { tunnel: "syncing" };
   if (state.stage === "tunnel-synchronizing") return { tunnel: "retrying" };
   if (state.stage === "tunnel-ready" || state.stage === "tunnel-opening") {

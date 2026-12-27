@@ -367,6 +367,42 @@ describe("prepareTurnAttachments", () => {
     }),
   );
 
+  it.effect("streams paired file attachments through React Native and keeps upload progress", () =>
+    Effect.gen(function* () {
+      const open = vi.fn();
+      const headers = vi.fn();
+      const send = vi.fn();
+      class Transfer {
+        open = open;
+        setRequestHeader = headers;
+        upload = { onprogress: (_event: { loaded: number; total: number }) => {} };
+        status = 204;
+        onload = () => {};
+        send(body: unknown) {
+          send(body);
+          this.upload.onprogress({ loaded: 1, total: 2 });
+          this.onload();
+        }
+      }
+      vi.stubGlobal("XMLHttpRequest", Transfer);
+      for (const origin of ["http://phone.t3mesh.invalid", "https://pc.tail.ts.net"]) {
+        mocks.readAtom.mockReturnValue(Option.some({ httpBaseUrl: origin }));
+        const progress: number[] = [];
+        const result = yield* prepare({
+          environmentId,
+          attachments: [file],
+          onUploadProgress: (_, value) => progress.push(value),
+        });
+        expect(result.status).toBe("ready");
+        expect(open).toHaveBeenLastCalledWith("POST", origin + "/api/attachments/upload/signed");
+        expect(headers).toHaveBeenLastCalledWith("Content-Type", "application/pdf");
+        expect(send).toHaveBeenLastCalledWith({ uri: file.fileUri });
+        expect(progress).toEqual([0.5]);
+      }
+      expect(mocks.upload).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("uploads generic file bytes directly and keeps mixed attachment order", () =>
     Effect.gen(function* () {
       const pastedFile = {

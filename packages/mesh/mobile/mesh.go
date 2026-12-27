@@ -32,6 +32,7 @@ type state struct {
 }
 
 type client struct {
+	lan lanCache
 	server   *tsnet.Server
 	cancel   context.CancelFunc
 	ctx      context.Context
@@ -202,7 +203,11 @@ func (c *client) forwardPinned(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	upgrading := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-	if upgrading && c.probe(host) != "ready" {
+	if r.URL.Path == node.LANDiscovery {
+		http.NotFound(w, r)
+		return
+	}
+	if upgrading && !c.routeAvailable(host) {
 		http.Error(w, "Private tunnel pending", http.StatusBadGateway)
 		return
 	}
@@ -241,23 +246,9 @@ func (c *client) dialPinned(ctx context.Context, _, addr string) (net.Conn, erro
 }
 
 func (c *client) dialPeer(ctx context.Context, host, port string) (net.Conn, error) {
-	select {
-	case <-ctx.Done(): return nil, ctx.Err()
-	case <-c.ctx.Done(): return nil, c.ctx.Err()
-	case <-c.ready:
-	}
-	mu.Lock()
-	online := current == c && c.status.Phase == "online"
-	mu.Unlock()
-	if !online { return nil, errors.New("private network offline") }
 	key := host
 	if port != "443" { key = net.JoinHostPort(host, port) }
-	if c.probe(key) != "ready" { return nil, errors.New("private tunnel pending") }
-	mu.Lock()
-	ip := c.probedAddress(key)
-	mu.Unlock()
-	if !ip.IsValid() { return nil, errors.New("private route changed") }
-	return c.server.Dial(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+	return c.dialSelected(ctx, key, port)
 }
 
 func Status() string {

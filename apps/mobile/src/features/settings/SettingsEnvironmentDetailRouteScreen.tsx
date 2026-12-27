@@ -33,6 +33,7 @@ import { environmentSession, useEnvironmentScope, readEnvironmentScope } from ".
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
+import { EnvironmentRouteDetails } from "../connection/EnvironmentRouteDetails";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
@@ -254,6 +255,12 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 }
               />
             </SettingsSection>
+            <EnvironmentRouteDetails
+              environmentId={environmentId}
+              displayUrl={environment.displayUrl}
+              connected={connected}
+              onRetry={connections.onReconnectEnvironment}
+            />
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}
