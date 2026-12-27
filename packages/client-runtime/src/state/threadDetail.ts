@@ -10,7 +10,8 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
-import { makeReplySpeedSelector } from "./composerUsage.ts";
+import { durationClock } from "../clock.ts";
+import { makeReplySpeedSelector, type ReplySpeed } from "./composerUsage.ts";
 
 import {
   canForkFromRun,
@@ -862,12 +863,25 @@ export function createEnvironmentThreadDetailAtoms<E>(
 
   const replySpeedAtomFamily = Atom.family((key: string) => {
     const select = makeReplySpeedSelector();
-    return Atom.make((get) =>
-      select(
+    return Atom.make((get): ReplySpeed | null => {
+      const state = get(threadStateValueAtomFamily(key));
+      const selected = select(
         get(threadAtomFamily(key))?.projection ?? null,
         get(quietThreadAtomFamily(key))?.projection ?? null,
-      ),
-    ).pipe(Atom.withEquality(sameData), Atom.setIdleTTL(0), Atom.withLabel(`reply-speed:${key}`));
+        state.replyProgress,
+      );
+      if (!selected || !("waitingSince" in selected)) return selected;
+      if (state.status !== "live") return null;
+      const clock = durationClock(parseThreadKey(key).environmentId, selected.waitingSince);
+      const read = (): ReplySpeed => ({
+        firstTextMs: Math.max(0, clock.getSnapshot() - selected.waitingSince),
+        tps: null,
+        estimated: true,
+        waiting: true,
+      });
+      get.addFinalizer(clock.subscribe(() => get.setSelf(read())));
+      return read();
+    }).pipe(Atom.withEquality(sameData), Atom.setIdleTTL(0), Atom.withLabel(`reply-speed:${key}`));
   });
 
   // Computed only while read, and held while equal: a screen that reads the run's status from

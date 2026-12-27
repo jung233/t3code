@@ -3219,6 +3219,13 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadViewers.view(input.threadId)),
             Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
+            Effect.map((stream) =>
+              input.acceptSpeed
+                ? Stream.merge(stream, threadViewers.watchReply(input.threadId), {
+                    haltStrategy: "left",
+                  })
+                : stream,
+            ),
           ),
         ),
       [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>

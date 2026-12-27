@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { vi } from "vite-plus/test";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
@@ -41,7 +42,11 @@ import {
 import { deriveThreadStructureRuntime } from "./threadExecution.ts";
 import { selectComposerContext } from "./composerUsage.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  ThreadSyncError,
+  type EnvironmentThreadState,
+} from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -702,8 +707,15 @@ describe("derived thread state through a streamed message", () => {
         reply,
       ],
     };
-    const state = (value: OrchestrationV2ThreadProjection) =>
-      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(value) });
+    const state = (
+      value: OrchestrationV2ThreadProjection,
+      extra: Partial<EnvironmentThreadState> = {},
+    ) =>
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        ...extra,
+        data: Option.some(value),
+      });
     const stateAtom = Atom.make(state(projection));
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
     const speed = details.replySpeedAtom(ref);
@@ -759,7 +771,92 @@ describe("derived thread state through a streamed message", () => {
     expect(registry.get(speed)).toMatchObject({ firstTextMs: 3000, tps: null });
     registry.set(stateAtom, state(done));
     expect(registry.get(speed)).toMatchObject({ firstTextMs: 3000, tps: null });
-    registry.dispose();
+
+    // A new request starts while the old reply is still the last visible row.
+    const start = DateTime.toEpochMillis(v2Now) + 10_000;
+    const nextAttempt = RunAttemptId.make("next-attempt");
+    const nextId = ProviderTurnId.make("next-turn");
+    const startedAt = DateTime.makeUnsafe(start);
+    const nextTurn = {
+      ...turn,
+      id: nextId,
+      runAttemptId: nextAttempt,
+      startedAt: DateTime.makeUnsafe(start - 800),
+    };
+    const next: OrchestrationV2ThreadProjection = {
+      ...done,
+      runs: [
+        { ...run, status: "completed" },
+        { ...run, ordinal: 2, id: queuedRun.id, startedAt, activeAttemptId: nextAttempt },
+      ],
+      attempts: [
+        ...done.attempts,
+        {
+          ...done.attempts[0]!,
+          runId: queuedRun.id,
+          id: nextAttempt,
+          providerTurnId: nextId,
+          startedAt,
+        },
+      ],
+      providerTurns: [...done.providerTurns, nextTurn],
+    };
+    const timing = { firstTextAtMs: start + 700, activeMs: 0, estimatedTokens: 0 };
+    const sample = { kind: "reply-progress" as const, providerTurnId: nextId, timing };
+    vi.useFakeTimers({ now: start });
+    try {
+      registry.set(
+        stateAtom,
+        state(next, {
+          status: "live",
+          replyProgress: { ...sample, providerTurnId },
+        }),
+      );
+      vi.advanceTimersByTime(500);
+      expect(registry.get(speed)).toMatchObject({ waiting: true, firstTextMs: 500, tps: null });
+      registry.set(stateAtom, state(next, { status: "live", replyProgress: sample }));
+      vi.advanceTimersByTime(1000);
+      expect(registry.get(speed)).toEqual({ firstTextMs: 700, tps: null, estimated: true });
+      const liveTiming = { ...timing, activeMs: 250, estimatedTokens: 8 };
+      registry.set(
+        stateAtom,
+        state(next, {
+          status: "live",
+          replyProgress: { ...sample, timing: liveTiming },
+        }),
+      );
+      expect(registry.get(speed)).toEqual({ firstTextMs: 700, tps: 32, estimated: true });
+      const final = {
+        ...nextTurn,
+        status: "completed" as const,
+        completedAt: DateTime.makeUnsafe(start + 1_200),
+        replyTiming: { ...timing, activeMs: 500, estimatedTokens: 12 },
+        turnTokenUsage: done.providerTurns[0]!.turnTokenUsage,
+      };
+      registry.set(
+        stateAtom,
+        state(
+          { ...next, providerTurns: [...done.providerTurns, final] },
+          {
+            status: "live",
+            replyProgress: sample,
+          },
+        ),
+      );
+      expect(registry.get(speed)).toEqual({ firstTextMs: 700, tps: 24, estimated: true });
+      const continuation = {
+        ...nextTurn,
+        id: ProviderTurnId.make("continuation"),
+        ordinal: 3,
+        startedAt: DateTime.makeUnsafe(start + 5_000),
+        replyTiming: { ...timing, firstTextAtMs: start + 5_400 },
+      };
+      registry.set(stateAtom, state({ ...next, providerTurns: [final, continuation] }));
+      expect(registry.get(speed)).toMatchObject({ firstTextMs: 400, tps: null });
+    } finally {
+      registry.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the queue workflow through streamed text and follows a queued message edit", () => {

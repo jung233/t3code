@@ -1,4 +1,9 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2ThreadProjection,
+  ReplyProgress,
+  ReplyTiming,
+} from "@t3tools/contracts/orchestrationV2";
+import { makeReplyTiming } from "@t3tools/shared/replyTiming";
 import * as DateTime from "effect/DateTime";
 import { msg, type M } from "gt-i18n";
 
@@ -8,6 +13,7 @@ import {
   latestProviderTurnTokenUsage,
 } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
+import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { formatContextWindowTokens, formatNumber } from "./usageNumbers.ts";
 
 export { formatContextWindowTokens };
@@ -61,6 +67,7 @@ export interface ReplySpeed {
   readonly firstTextMs: number;
   readonly tps: number | null;
   readonly estimated: boolean;
+  readonly waiting?: true;
 }
 
 export function replySpeedLabel(speed: ReplySpeed, m: M, locale: string | undefined) {
@@ -69,18 +76,9 @@ export function replySpeedLabel(speed: ReplySpeed, m: M, locale: string | undefi
       ? `${speed.firstTextMs} ms`
       : `${formatNumber(speed.firstTextMs / 1000, locale)} s`;
   const first = m(msg`First token ${{ time }}`);
+  if (speed.waiting) return `${first}…`;
   if (speed.tps === null) return first;
   return `${first} · ${speed.estimated ? "≈" : ""}${formatNumber(speed.tps, locale)} TPS`;
-}
-
-// Bound work on long streams. Count wide scripts separately from Latin text and code.
-function estimateTokens(text: string) {
-  const sample = text.slice(-512);
-  let weight = 0;
-  for (const char of sample) {
-    weight += char > "\u02ff" ? 1 : /[a-zA-Z0-9\s]/.test(char) ? 0.25 : 0.5;
-  }
-  return sample.length === 0 ? 0 : Math.round((weight * text.length) / sample.length);
 }
 
 type Projection = Pick<
@@ -89,14 +87,26 @@ type Projection = Pick<
 >;
 
 function replySource(projection: Projection) {
-  const activeId = projection.thread.activeProviderThreadId;
-  const run = projection.runs.findLast(
-    (entry) => entry.status !== "rolled_back" && entry.startedAt !== null,
-  );
-  if (!run || activeId === null) return null;
+  // Queue reordering can start a lower ordinal after a higher one.
+  const run =
+    resolveActiveThreadRun(projection) ??
+    projection.runs.reduce<Projection["runs"][number] | null>(
+      (latest, entry) =>
+        entry.status !== "rolled_back" &&
+        entry.status !== "queued" &&
+        entry.startedAt &&
+        (!latest?.startedAt ||
+          entry.startedAt.epochMilliseconds >= latest.startedAt.epochMilliseconds)
+          ? entry
+          : latest,
+      null,
+    );
+  if (!run?.startedAt) return null;
+  const activeId = run.providerThreadId ?? projection.thread.activeProviderThreadId;
   const attempt = projection.attempts.findLast(
     (entry) =>
       entry.runId === run.id &&
+      (run.activeAttemptId === null || entry.id === run.activeAttemptId) &&
       entry.providerThreadId === activeId &&
       entry.status !== "superseded",
   );
@@ -104,89 +114,97 @@ function replySource(projection: Projection) {
   const turn = projection.providerTurns.findLast(
     (entry) => entry.providerThreadId === activeId && entry.runAttemptId === attempt.id,
   );
-  if (!turn?.startedAt || turn.promptDropped || turn.turnTokenUsage?.localCommand) return null;
-  const start = DateTime.toEpochMillis(turn.startedAt);
-  let firstIndex = -1;
-  let lastIndex = -1;
-  let previousTokens = 0;
-  let lastText = "";
-  for (let index = 0; index < projection.turnItems.length; index++) {
-    const item = projection.turnItems[index]!;
-    if (
-      item.providerTurnId !== turn.id ||
-      item.type !== "assistant_message" ||
-      item.delivery === "async" ||
-      item.status === "cancelled" ||
-      item.startedAt === null ||
-      (!item.streaming && !item.text.trim())
-    )
-      continue;
-    if (firstIndex < 0) firstIndex = index;
-    previousTokens += estimateTokens(lastText);
-    lastText = item.text;
-    lastIndex = index;
-  }
-  if (firstIndex < 0) return null;
-  return { firstIndex, start, lastIndex, previousTokens, turn };
+  if (turn?.promptDropped || turn?.turnTokenUsage?.localCommand) return null;
+  // Use the host clock for the initial request. Provider continuations share its attempt.
+  const continuation =
+    turn &&
+    projection.providerTurns.some(
+      (other) =>
+        other.runAttemptId === attempt.id &&
+        other.providerThreadId === activeId &&
+        other.ordinal < turn.ordinal,
+    );
+  const start = DateTime.toEpochMillis(
+    (continuation && turn.startedAt ? turn.startedAt : attempt.startedAt) ?? run.startedAt,
+  );
+  const running =
+    run.status === "running" &&
+    attempt.status === "running" &&
+    (!turn || turn.status === "running" || turn.status === "pending");
+  return { start, turn, running };
 }
 
-// Structural changes select the active reply. A text delta reads only its current item.
+function speedFromTiming(
+  timing: ReplyTiming,
+  start: number,
+  turn: Projection["providerTurns"][number],
+): ReplySpeed | null {
+  const firstTextMs = timing.firstTextAtMs - start;
+  if (firstTextMs < 0) return null;
+  const usage = turn.turnTokenUsage;
+  // A whole-turn count can include tool arguments, plans or multiple model calls.
+  const reported =
+    timing.singleReply &&
+    turn.status === "completed" &&
+    usage?.usageStatus === "complete" &&
+    (!timing.hasReasoning || usage.reasoningTokens !== undefined)
+      ? usage.outputTokens - (usage.reasoningTokens ?? 0)
+      : 0;
+  const estimated = reported <= 0;
+  const tokens = estimated ? timing.estimatedTokens : reported - 1;
+  return {
+    firstTextMs,
+    tps:
+      tokens > 0 && timing.activeMs >= 100
+        ? Math.round((tokens * 10_000) / timing.activeMs) / 10
+        : null,
+    estimated,
+  };
+}
+
 export function makeReplySpeedSelector() {
   let previous: ThreadStructure | null = null;
   let source: ReturnType<typeof replySource> = null;
-  let lastSample = -Infinity;
-  let speed: ReplySpeed | null = null;
-  let observed: { id: string; first: number | null } | null = null;
-  return (projection: Projection | null, structure: ThreadStructure | null): ReplySpeed | null => {
-    if (structure !== previous) {
+  let history = makeReplyTiming();
+  let lastIndex = -1;
+  return (
+    projection: Projection | null,
+    structure: ThreadStructure | null,
+    progress?: ReplyProgress,
+  ): ReplySpeed | { waitingSince: number } | null => {
+    const changed = structure !== previous;
+    if (changed) {
       previous = structure;
+      const previousId = source?.turn?.id;
       source = projection && replySource(projection);
-      lastSample = -Infinity;
-      speed = null;
+      if (source?.turn?.id !== previousId) history = makeReplyTiming();
     }
-    if (!projection || !source) {
-      observed = null;
-      return null;
+    if (!projection || !source) return null;
+    const { start, turn, running } = source;
+    const waiting = running ? { waitingSince: start } : null;
+    if (!turn) return waiting;
+    if (turn.replyTiming) return speedFromTiming(turn.replyTiming, start, turn);
+    if (progress?.providerTurnId === turn.id) {
+      return progress.timing ? speedFromTiming(progress.timing, start, turn) : waiting;
     }
-    const { firstIndex, start, lastIndex, previousTokens, turn } = source;
-    const initial = projection.turnItems[firstIndex];
-    if (initial?.type !== "assistant_message" || !initial.startedAt) return null;
-    if (observed?.id !== initial.id) {
-      observed = {
-        id: initial.id,
-        first: initial.text.trimStart() ? DateTime.toEpochMillis(initial.startedAt) : null,
-      };
-    } else if (observed.first === null && initial.text.trimStart()) {
-      // An empty streaming placeholder can precede the first text delta.
-      observed.first = DateTime.toEpochMillis(initial.updatedAt);
+    // Older hosts and stored turns have only timeline timestamps. Read the current row on a delta.
+    if (changed) {
+      lastIndex = -1;
+      for (let i = 0; i < projection.turnItems.length; i++) {
+        const item = projection.turnItems[i]!;
+        if (
+          item.providerTurnId !== turn.id ||
+          (item.type === "assistant_message" && item.delivery === "async")
+        )
+          continue;
+        history.observe(item, "history");
+        if (item.type === "assistant_message" && item.streaming) lastIndex = i;
+      }
+    } else {
+      const item = projection.turnItems[lastIndex];
+      if (item?.providerTurnId === turn.id) history.observe(item, "history");
     }
-    const first = observed.first;
-    if (first === null || first < start) return null;
-    const item = projection.turnItems[lastIndex];
-    if (
-      item?.type !== "assistant_message" ||
-      item.providerTurnId !== turn.id ||
-      (!previousTokens && !item.text.trimStart())
-    )
-      return null;
-    const end = DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
-    if (item.streaming && end >= lastSample && end - lastSample < 500) return speed;
-    lastSample = end;
-    const usage = turn.turnTokenUsage;
-    const reported =
-      usage?.usageStatus === "complete" && turn.completedAt !== null
-        ? usage.outputTokens - (usage.reasoningTokens ?? 0)
-        : null;
-    const tokens = reported ?? previousTokens + estimateTokens(item.text);
-    const elapsed = end - first;
-    speed = {
-      firstTextMs: first - start,
-      tps:
-        tokens > 1 && elapsed >= (reported === null ? 500 : 100)
-          ? Math.round(((tokens - 1) * 10_000) / elapsed) / 10
-          : null,
-      estimated: reported === null,
-    };
-    return speed;
+    const timing = history.snapshot();
+    return timing ? speedFromTiming(timing, start, turn) : waiting;
   };
 }
