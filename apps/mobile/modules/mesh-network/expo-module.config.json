@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["io.github.jung233.meshdesk.network.MeshNetworkModule"] }
+}

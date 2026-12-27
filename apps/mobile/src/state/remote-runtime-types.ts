@@ -1,9 +1,10 @@
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase, TunnelProgress } from "@t3tools/client-runtime/connection";
 import type { MarkedText } from "@t3tools/client-runtime/errors";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 
 export interface EnvironmentRuntimeState {
+  readonly tunnel?: TunnelProgress | undefined;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
   readonly i18nConnectionError?: MarkedText;
@@ -14,6 +15,7 @@ export interface EnvironmentRuntimeState {
 }
 
 export interface ConnectedEnvironmentSummary {
+  readonly tunnel?: TunnelProgress | undefined;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly displayUrl: string;

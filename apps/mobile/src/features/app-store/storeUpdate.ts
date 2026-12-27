@@ -4,7 +4,6 @@ import {
   storePageUrl,
 } from "@t3tools/client-runtime/app-store";
 import * as Atom from "effect/reactivity/Atom";
-import { requireNativeModule } from "expo";
 import * as Application from "expo-application";
 import { Platform } from "react-native";
 
@@ -22,13 +21,6 @@ export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
 );
 
 async function readStoreUpdate(): Promise<string | null> {
-  if (Platform.OS === "android") {
-    const playStore = requireNativeModule<{ readVersionCode: () => Promise<number | null> }>(
-      "T3StoreUpdate",
-    );
-    const versionCode = await playStore.readVersionCode();
-    return versionCode === null ? null : String(versionCode);
-  }
   // The binary's own version: an over-the-air update can change the one in the Expo config.
   const { applicationId, nativeApplicationVersion } = Application;
   if (applicationId === null || nativeApplicationVersion === null) return null;
@@ -40,6 +32,8 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
+  // Raymond APKs use the signed branch feed exposed by BranchUpdateRow.
+  if (Platform.OS === "android") return () => {};
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });

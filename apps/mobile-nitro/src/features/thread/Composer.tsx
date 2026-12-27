@@ -213,6 +213,8 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { ComposerContextMeter, ComposerReplySpeed } from "./ComposerUsage.tsx";
+import { selectComposerContext } from "@t3tools/client-runtime/state/composer-usage";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -1799,9 +1801,13 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
+  const contextMeter = useAtomValue(
+    environmentThreadDetails.structureValueAtom(props.threadRef, selectComposerContext),
+  );
   const trailingControls = (
     <>
       {compactControl}
+      {contextMeter ? <ComposerContextMeter meter={contextMeter} /> : null}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
@@ -1881,7 +1887,8 @@ export const Composer = memo(function Composer(props: {
     }),
     [minHeight, rowPadding, rowPaddingVertical],
   );
-  const hasCompactAttachments = attachments.length > 0 || compactControl !== null;
+  const hasCompactAttachments =
+    attachments.length > 0 || compactControl !== null || contextMeter !== null;
   const textLayout = useMemo(
     () => ({
       flex: 1,
@@ -1926,6 +1933,9 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {props.run && !recording && !transcribing ? (
+        <ComposerReplySpeed threadRef={props.threadRef} />
+      ) : null}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}

@@ -412,6 +412,38 @@ describe("Spec: Run Execution", () => {
       );
     });
 
+    it.effect(
+      "records text timing before buffering and skips gaps between assistant messages",
+      () => {
+        const t1 = Thread.ref("reply-timing");
+        const reply = (id: string, text: string, streaming = true) =>
+          Story.emit(Provider.assistantSnapshot(t1, { id, text, streaming }));
+        return paragraphs(
+          Story.runningTurn(t1, "build and test"),
+          reply("update", "  "),
+          Story.advance("1 second"),
+          reply("update", "一"),
+          Story.advance("500 millis"),
+          reply("update", "一".repeat(11)),
+          Story.advance("2 seconds"),
+          reply("update", "一".repeat(11), false),
+          Story.advance("1 minute"),
+          reply("answer", "二"),
+          Story.advance("500 millis"),
+          reply("answer", "二".repeat(11), false),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.projection(t1, (p) => {
+            const turn = p.providerTurns[0]!;
+            assert.deepEqual(turn.replyTiming, {
+              firstTextAtMs: DateTime.toEpochMillis(p.attempts[0]!.startedAt!) + 1_000,
+              activeMs: 1_000,
+              estimatedTokens: 20,
+            });
+          }),
+        );
+      },
+    );
+
     it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
       const t1 = Thread.ref("tiny-deltas");
       const deltas = Array.from({ length: 400 }, (_, index) =>

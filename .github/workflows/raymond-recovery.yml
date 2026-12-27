@@ -1,0 +1,170 @@
+name: Android private connection recovery
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact candidate or published release commit
+        required: true
+      release_run:
+        description: Release workflow run containing the matching WSL runtime
+        required: true
+      fixture_run:
+        description: Reuse emulator artifacts from a prior recovery run for this source
+        required: false
+permissions:
+  contents: read
+  actions: read
+env:
+  EXPO_NO_GIT_STATUS: "1"
+  EXPO_NO_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
+  APP_VARIANT: production
+  T3CODE_MOBILE_UPDATES_ENABLED: "0"
+  ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
+  MOBILE_VERSION: v0.0.0-20261210021432-8278c22f72ca
+jobs:
+  fixture:
+    if: github.repository == 'jung233/t3code' && github.ref == 'refs/heads/meshdesk' && inputs.fixture_run == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+      - name: Check the source
+        env:
+          REVISION: ${{ inputs.source }}
+        run: |
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          git log -1 --format=%s | grep -E '^release: v.*-raymond-branch(-[0-9]+\.[0-9]+)? from [a-f0-9]{40}$'
+      - name: Load the current Android test harness
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          path: qa-harness
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /packages/mesh/cmd/mesh-host/android_pairing_test.go
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: packages/mesh/go.mod
+          cache-dependency-path: packages/mesh/go.mod
+      - name: Prepare private tailnet and Android emulator binding
+        working-directory: packages/mesh
+        run: |
+          set -euo pipefail
+          cp ../../qa-harness/packages/mesh/cmd/mesh-host/android_pairing_test.go cmd/mesh-host/
+          go test -c -mod=mod -tags meshcheck,ts_omit_logtail -o "$RUNNER_TEMP/phone-fixture" ./cmd/mesh-host
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("mobile/mesh.go")
+          source = p.read_text()
+          assignment = "\tc.server = s\n"
+          assert source.count(assignment) == 1
+          p.write_text(source.replace(assignment, '\ts.ControlURL = "http://127.0.0.1:34987"\n' + assignment))
+          PY
+          export ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          go install golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION
+          go install golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION
+          gomobile bind -target=android/amd64 -androidapi 26 -tags=ts_omit_logtail -ldflags="-s -w" -o mesh.aar ./mobile
+          dest=../../apps/mobile/modules/mesh-network/android
+          mkdir -p "$dest/libs" "$dest/src/main/jniLibs/x86_64"
+          unzip -p mesh.aar classes.jar > "$dest/libs/mesh.jar"
+          unzip -p mesh.aar jni/x86_64/libgojni.so > "$dest/src/main/jniLibs/x86_64/libgojni.so"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: private-pairing-host
+          retention-days: 3
+          path: ${{ runner.temp }}/phone-fixture
+          if-no-files-found: error
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@t3tools/mobile...
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
+      - name: Build the emulator client
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          export PATH="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin:$PATH"
+          cd apps/mobile
+          pnpm exec expo prebuild --clean --platform android --no-install
+          cd android
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emulator-only
+          retention-days: 3
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+  reconnect:
+    needs: fixture
+    if: >-
+      always() && !cancelled() && github.repository == 'jung233/t3code' &&
+      github.ref == 'refs/heads/meshdesk' &&
+      (needs.fixture.result == 'success' || inputs.fixture_run != '')
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [embedded, system]
+    env:
+      T3_PAIR_MODE: ${{ matrix.mode }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: emulator-only
+          path: client
+          run-id: ${{ inputs.fixture_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: private-pairing-host
+          path: phone-pair
+          run-id: ${{ inputs.fixture_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: wsl-runtime
+          path: linux
+          run-id: ${{ inputs.release_run }}
+          github-token: ${{ github.token }}
+      - name: Pair, cold start and resume after suspension on Android 14
+        run: |
+          set -euo pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-34;google_apis;x86_64"
+          "$tools/sdkmanager" "emulator" "platform-tools" "$image" > "$RUNNER_TEMP/sdk-install.log"
+          echo no | "$tools/avdmanager" create avd --name raymond --package "$image" --device pixel_6 --force
+          ini="$(find "$ANDROID_AVD_HOME" "$HOME" -name raymond.ini -type f -print -quit)"
+          test -n "$ini"
+          export ANDROID_AVD_HOME="$(dirname "$ini")"
+          adb start-server
+          emulator -avd raymond -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || tail -50 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          export T3_PAIR_DIR="$GITHUB_WORKSPACE/phone-pair"
+          mkdir -p "$T3_PAIR_DIR/runtime" "$T3_PAIR_DIR/home"
+          tar xzf linux/t3-*-linux-x64.tar.gz -C "$T3_PAIR_DIR/runtime" --strip-components 1
+          chmod +x "$T3_PAIR_DIR/phone-fixture"
+          python3 scripts/verify-233-pairing.py client/app-release.apk | tee "$RUNNER_TEMP/pairing.log"
+          if [ "$T3_PAIR_MODE" = system ]; then
+            grep -F "Using the existing host's LocalAPI" "$RUNNER_TEMP/pairing.log"
+          fi

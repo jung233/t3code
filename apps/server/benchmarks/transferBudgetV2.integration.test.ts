@@ -32,6 +32,7 @@ import {
   type OrchestrationV2SubscribeShellInput,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
+  type ReplyProgress,
   type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -151,6 +152,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactIds: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
+  acceptSpeed: true,
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
@@ -317,7 +319,7 @@ function difference(
     messages: after.messages - before.messages,
   };
 }
-type StreamItem = OrchestrationV2ThreadStreamItem | OrchestrationV2ShellStreamItem;
+type StreamItem = OrchestrationV2ThreadStreamItem | OrchestrationV2ShellStreamItem | ReplyProgress;
 const collectUntil = Effect.fn("transfer.collectUntil")(function* <T extends StreamItem>(
   queue: Queue.Queue<T>,
   done: (item: T) => boolean,

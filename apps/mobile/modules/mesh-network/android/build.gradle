@@ -1,0 +1,21 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'io.github.jung233.meshdesk.network'
+version = '1.0.0'
+
+android {
+  namespace 'io.github.jung233.meshdesk.network'
+  compileSdk rootProject.ext.compileSdkVersion
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation project(':react-native-webview')
+  implementation files('libs/mesh.jar')
+}
