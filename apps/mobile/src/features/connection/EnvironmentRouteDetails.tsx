@@ -35,10 +35,9 @@ export function EnvironmentRouteDetails(props: {
       await props.onRetry(props.environmentId);
     } catch {
       setRetryError(true);
-    } finally {
-      refresh();
-      setRetryingIp(null);
     }
+    refresh();
+    setRetryingIp(null);
   }
 
   const label = !props.connected

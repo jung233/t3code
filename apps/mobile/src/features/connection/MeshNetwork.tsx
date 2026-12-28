@@ -131,14 +131,16 @@ export function MeshNetworkPanel() {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
+      let next: MeshState;
       try {
-        const next = await snapshot();
-        if (!active) return;
-        setState(next);
-        if (next.enabled) timer = setTimeout(read, next.phase === "online" ? 5000 : 1200);
+        next = await snapshot();
       } catch (err) {
         if (active) setError(String(err));
+        return;
       }
+      if (!active) return;
+      setState(next);
+      if (next.enabled) timer = setTimeout(read, next.phase === "online" ? 5000 : 1200);
     };
     void read();
     return () => {
@@ -156,9 +158,8 @@ export function MeshNetworkPanel() {
       setState(await snapshot());
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   const button = (label: string, run: () => Promise<unknown>) => (
     <Pressable

@@ -15,34 +15,53 @@ export function BranchUpdateRow() {
   const [status, setStatus] = useState("");
   if (!updater?.checkBranchUpdate) return null;
   const busy = status === gt`Checking…` || status === gt`Downloading…`;
-  async function check() {
-    if (locked.current || !updater) return;
+  function check() {
+    if (locked.current) return;
     locked.current = true;
-    try {
-      setStatus(gt`Checking…`);
-      const version = await updater.checkBranchUpdate();
-      if (!version) {
-        setStatus(gt`Up to date`);
-        return;
-      }
-      setStatus(version);
-      const approved = await new Promise<boolean>((resolve) => {
-        Alert.alert(gt`Update T3 Code`, version, [
+    void checkAndInstall()
+      .catch(() => setStatus(gt`Update failed`))
+      .finally(() => {
+        locked.current = false;
+      });
+  }
+  async function checkAndInstall() {
+    if (!updater) return;
+    setStatus(gt`Checking…`);
+    const version = await updater.checkBranchUpdate();
+    if (!version) {
+      setStatus(gt`Up to date`);
+      return;
+    }
+    setStatus(version);
+    const approved = await new Promise<boolean>((resolve) => {
+      Alert.alert(
+        gt`Update T3 Code`,
+        version,
+        [
           { text: gt`Cancel`, style: "cancel", onPress: () => resolve(false) },
           { text: gt`Download and install`, onPress: () => resolve(true) },
-        ], { cancelable: true, onDismiss: () => resolve(false) });
-      });
-      if (!approved) return;
-      setStatus(gt`Downloading…`);
-      const result = await updater.installBranchUpdate(version);
-      setStatus(result === "permission" ? gt`Allow installs, then check again.`
-        : result === "current" ? gt`Up to date` : gt`Update ready`);
-    } catch {
-      setStatus(gt`Update failed`);
-    } finally {
-      locked.current = false;
-    }
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) },
+      );
+    });
+    if (!approved) return;
+    setStatus(gt`Downloading…`);
+    const result = await updater.installBranchUpdate(version);
+    setStatus(
+      result === "permission"
+        ? gt`Allow installs, then check again.`
+        : result === "current"
+          ? gt`Up to date`
+          : gt`Update ready`,
+    );
   }
-  return <SettingsRow label={gt`Check for updates`} icon="arrow.down.circle" disabled={busy}
-    value={status || "jung233/t3code · raymond-branch"} onPress={() => void check()} />;
+  return (
+    <SettingsRow
+      label={gt`Check for updates`}
+      icon="arrow.down.circle"
+      disabled={busy}
+      value={status || "jung233/t3code · raymond-branch"}
+      onPress={check}
+    />
+  );
 }
