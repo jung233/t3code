@@ -170,6 +170,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  createContext,
   useContext,
   useEffect,
   useEffectEvent,
@@ -1508,6 +1509,10 @@ function useFileLinkCheckpoints(
   return atom === null ? undefined : checkpoints;
 }
 
+export const AskInSideChatContext = createContext<((citation: AssistantCitation) => void) | null>(
+  null,
+);
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1536,16 +1541,19 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
+  const askInSideChat = useContext(AskInSideChatContext);
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
+    inSideChat: boolean;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
   } | null>(null);
   if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
   const quoteChoices = quoteSelection?.selectors ?? [];
-  const cite = ({ selector }: (typeof quoteChoices)[number]) => {
-    if (!props.citationSource || !props.onCiteAssistantText) return;
+  const cite = ({ selector }: (typeof quoteChoices)[number], inSideChat: boolean) => {
     setQuoteSelection(null);
-    props.onCiteAssistantText({
+    const sendQuote = inSideChat ? askInSideChat : props.onCiteAssistantText;
+    if (!props.citationSource || !sendQuote) return;
+    sendQuote({
       version: 1,
       environmentId: props.environmentId,
       ...props.citationSource,
@@ -1573,9 +1581,10 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCopyThought={props.onCopyThought}
+        canAskInSideChat={askInSideChat !== null}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
-            ? (text, path) => {
+            ? (text, path, inSideChat = false) => {
                 if (!text.trim()) return;
                 if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
                   Dialog.alert(
@@ -1592,8 +1601,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                if (selectors.length === 1) cite(selectors[0]!);
-                else setQuoteSelection({ markdown: liveMarkdown, selectors });
+                if (selectors.length === 1) cite(selectors[0]!, inSideChat);
+                else setQuoteSelection({ markdown: liveMarkdown, selectors, inSideChat });
               }
             : undefined
         }
@@ -1627,7 +1636,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   key={choice.selector.start}
                   label={gt`Occurrence ${{ index: choice.index + 1 }} of ${{ count: choice.count }}`}
                   description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
+                  onPress={() => cite(choice, quoteSelection?.inSideChat === true)}
                 />
               ))}
             </ListSection>
@@ -1642,7 +1651,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
-  readonly onCiteText?: (text: string, path: string) => void;
+  readonly onCiteText?: (text: string, path: string, inSideChat?: boolean) => void;
+  readonly canAskInSideChat: boolean;
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
@@ -1700,6 +1710,7 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
+      const path = `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`;
       const markdownProps = {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
@@ -1708,10 +1719,11 @@ function AssistantMarkdownBlocks(props: {
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
         onCopyThought: props.onCopyThought,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
+        onCiteText: props.onCiteText ? (text: string) => props.onCiteText?.(text, path) : undefined,
+        onAskInSideChat:
+          props.canAskInSideChat && props.onCiteText
+            ? (text: string) => props.onCiteText?.(text, path, true)
+            : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
       };

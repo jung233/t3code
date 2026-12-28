@@ -73,6 +73,10 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  mobileThreadAccessory,
+  type MobileThreadAccessory,
+} from "@t3tools/client-runtime/side-thread";
 import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
@@ -1563,14 +1567,18 @@ function ThreadRouteContent(
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
-  const [activity, setActivity] = useState<{
+  const [activityChoice, setActivity] = useState<{
     thread: string | null;
-    kind: "side-chats" | "background";
+    kind: MobileThreadAccessory;
   } | null>(null);
+  const activity = mobileThreadAccessory(
+    activityChoice?.thread === routeThreadIdentity ? activityChoice.kind : null,
+    canShowSideChats,
+    canShowBackground,
+  );
   if (
-    activity &&
-    (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+    activityChoice &&
+    (activityChoice.thread !== routeThreadIdentity || activityChoice.kind !== activity)
   ) {
     setActivity(null);
   }
@@ -1586,11 +1594,12 @@ function ThreadRouteContent(
     setSeenRefusal(refusal);
     if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
   }
-  const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
-    setActivity((current) =>
-      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
+  const hideActivity = () =>
+    setActivity(
+      activity === "side-chats" ? { thread: routeThreadIdentity, kind: "collapsed" } : null,
     );
+  const toggleActivity = (kind: "side-chats" | "background") =>
+    activity === kind ? hideActivity() : setActivity({ thread: routeThreadIdentity, kind });
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
@@ -1608,7 +1617,7 @@ function ThreadRouteContent(
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
+      selected: activity === "side-chats",
       onPress: () => toggleActivity("side-chats"),
     });
   }
@@ -1617,7 +1626,7 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
+      selected: activity === "background",
       onPress: () => toggleActivity("background"),
     });
   }
@@ -1690,9 +1699,9 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
-        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
+        sideChats={activity === "side-chats" ? sideChats : pendingSideChats}
+        onCloseSideChats={activity === "side-chats" ? hideActivity : undefined}
+        onCloseBackground={activity === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}

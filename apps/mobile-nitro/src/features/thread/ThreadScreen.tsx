@@ -14,6 +14,10 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  mobileThreadAccessory,
+  type MobileThreadAccessory,
+} from "@t3tools/client-runtime/side-thread";
+import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
@@ -169,6 +173,7 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import { quoteOnMobile } from "./composerLocalCommands.ts";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -765,11 +770,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
-  if (
-    (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
-  ) {
+  const [accessoryChoice, setAccessory] = useState<MobileThreadAccessory | null>(null);
+  const accessory = mobileThreadAccessory(accessoryChoice, canShowSideChats, canShowBackground);
+  if (accessoryChoice !== null && accessoryChoice !== accessory) {
     setAccessory(null);
   }
   // A refused message says to press Stop, which only the background line has.
@@ -780,7 +783,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (refusedRunId !== null) setAccessory("background");
   }
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
-  const hideAccessory = useCallback(() => setAccessory(null), []);
+  const hideAccessory = useCallback(
+    () => setAccessory(accessory === "side-chats" ? "collapsed" : null),
+    [accessory],
+  );
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -789,7 +795,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             title: m(msg("Side chats")),
             icon: "bubble.left.and.bubble.right",
             selected: accessory === "side-chats",
-            onPress: () => setAccessory(accessory === "side-chats" ? null : "side-chats"),
+            onPress: () => setAccessory(accessory === "side-chats" ? "collapsed" : "side-chats"),
           },
         ]
       : []),
@@ -2175,7 +2181,16 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
-      onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onQuote: (citation) => {
+        void quoteOnMobile({
+          source: threadRef,
+          citation,
+          insert: insertComposerCitation,
+          stillOnSource: () => navigation.isFocused(),
+          open: (ref) =>
+            navigation.push("Thread", { ...ref, title: mNow(msg("Side chat")), subtitle: "" }),
+        });
+      },
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -2214,7 +2229,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      navigation,
+      openAgents,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

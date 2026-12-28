@@ -61,6 +61,11 @@ Each suggested prompt appears in the message box for five seconds before it send
 
 The loop stops at the limit, when you leave the conversation or the app, when the connection drops, or when the agent needs an approval or an answer. Start it again when you’re ready.
 
+### Mobile side chats
+
+- **Ask about a passage.** Select text in an assistant reply and tap **Ask in side chat**. If the passage appears several times, choose the matching occurrence. Add your question to the quoted draft and tap **Send**. The main conversation keeps its draft.
+- **Reopen a side chat.** Tap a title above the main conversation’s message box. Swipe the row to see more titles. After closing the row, choose **More actions → Side chats** to show it again.
+
 ### Context window and reply speed
 
 Since [Raymond 0.6 on Nightly 6820](https://github.com/jung233/t3code/releases/tag/v0.1.19-nightly.20261226.6820-raymond-branch-0.6), reply speed appears beside the model picker on desktop and above the message box on Android. In a narrow browser window, tap the ring or speedometer to see the details.

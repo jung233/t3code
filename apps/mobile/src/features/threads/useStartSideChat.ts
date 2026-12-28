@@ -1,4 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { openMobileSideChatDraft } from "@t3tools/client-runtime/side-thread";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -25,12 +27,14 @@ import { useMessages, msg, useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { insertComposerCitation } from "../../state/use-composer-drafts";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
-import { waitForThreadShell } from "./threadForkNavigation";
+import { waitForThreadShell, watchShownPage } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -41,6 +45,65 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   setItem: (key, value) => SecureStore.setItem(secureKey(key), value, deviceOnly),
   removeItem: (key) => SecureStore.deleteItemAsync(secureKey(key), deviceOnly),
 }));
+
+export function useAskInSideChat() {
+  const m = useMessages();
+  const gt = useGT();
+  const fork = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
+  const remove = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const open = useOpenLinkedThread();
+  return async (source: ScopedThreadRef, citation: AssistantCitation) => {
+    const target = scopeThreadRef(source.environmentId, ThreadId.make(uuidv4()));
+    const stillOnSource = watchShownPage();
+    const result = await openMobileSideChatDraft({
+      source,
+      citation,
+      target,
+      stillOnSource,
+      open,
+      fork: async ({ environmentId, threadId }) => {
+        const created = await fork({
+          environmentId,
+          input: {
+            commandId: CommandId.make(uuidv4()),
+            sourceThreadId: source.threadId,
+            targetThreadId: threadId,
+            title: m(msg("Side chat")),
+            creationSource: "mobile",
+          },
+        });
+        if (created._tag !== "Failure") return true;
+        if (!isAtomCommandInterrupted(created) && stillOnSource()) {
+          Dialog.alert(
+            gt`Side chat not started`,
+            errorDisplayMessage(squashAtomCommandFailure(created), m) ??
+              gt`Could not start a side chat.`,
+          );
+        }
+        return false;
+      },
+      insert: (ref, quote) =>
+        insertComposerCitation(scopedThreadKey(ref.environmentId, ref.threadId), quote),
+      waitForShell: waitForThreadShell,
+    });
+    if (result === "quote-failed") {
+      void remove({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, onlyIfUnused: true },
+      });
+      if (stillOnSource())
+        Dialog.alert(
+          gt`Could not add quote`,
+          gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+        );
+    } else if (result === "delayed" && stillOnSource()) {
+      Dialog.alert(
+        m(msg("Side chat")),
+        gt`The side chat was created, but it did not reach this device.`,
+      );
+    }
+  };
+}
 
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
