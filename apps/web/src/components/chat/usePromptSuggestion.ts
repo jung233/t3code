@@ -1,5 +1,8 @@
 import type { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2PromptSuggestion,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
@@ -35,10 +38,15 @@ export function usePromptSuggestion(
   environmentId: EnvironmentId,
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
-): { readonly suggestion: string | null; readonly dismiss: () => void } {
+): {
+  readonly suggestion: string | null;
+  readonly offer: OrchestrationV2PromptSuggestion;
+  readonly enabled: boolean;
+  readonly dismiss: () => void;
+} {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
-  const { data } = useEnvironmentQuery(
+  const { data, error } = useEnvironmentQuery(
     // A local draft has no run, and so no suggestion, until its first send.
     enabled && thread?.latestRun
       ? orchestrationEnvironment.v2.promptSuggestion({
@@ -49,9 +57,12 @@ export function usePromptSuggestion(
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const offered = offeredPromptSuggestion(data, thread?.latestRun, runs);
+  const offer =
+    enabled && offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered : null;
   return {
-    suggestion:
-      offered && !dismissed.has(dismissKey(environmentId, offered.runId)) ? offered.text : null,
+    enabled: enabled && error === null,
+    offer,
+    suggestion: offer?.text ?? null,
     dismiss: () => {
       if (offered === null) return;
       dismissedKeys = new Set(dismissedKeys).add(dismissKey(environmentId, offered.runId));

@@ -121,6 +121,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { inputLoopTurn } from "@t3tools/client-runtime/input-loop";
 import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -1752,7 +1753,35 @@ function ThreadRouteContent(
         projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
         threadCwd={selectedThreadCwd}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
-        promptSuggestion={composer.promptSuggestion}
+        inputLoopSource={
+          composer.inputLoopSource && selectedThread
+            ? {
+                ...composer.inputLoopSource,
+                send: async (offer, stillCurrent) => {
+                  if (
+                    !stillCurrent() ||
+                    !readEnvironmentScope(
+                      selectedThread.environmentId,
+                      AuthOrchestrationOperateScope,
+                    )
+                  )
+                    return null;
+                  const messageId = MessageId.make(uuidv4());
+                  const result = await continueThreadRun({
+                    environmentId: selectedThread.environmentId,
+                    input: inputLoopTurn(offer, messageId, {
+                      threadId: selectedThread.id,
+                      creationSource: "mobile",
+                      runtimeMode: selectedThread.runtimeMode,
+                      interactionMode: "default",
+                      modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
+                    }),
+                  });
+                  return result._tag === "Success" ? messageId : null;
+                },
+              }
+            : null
+        }
         queuedMessages={
           selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
             ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]

@@ -307,7 +307,15 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
-import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
+import { cn, isMacPlatform, newMessageId, randomUUID } from "~/lib/utils";
+import {
+  createInputLoop,
+  inputLoopAvailable,
+  inputLoopTurn,
+} from "@t3tools/client-runtime/input-loop";
+import { startComposerTurn } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { InputLoopBanner, InputLoopButton } from "./InputLoopControls";
 import {
   getComposerPromptLengthValidationMessage,
   getComposerSubmissionValidationMessage,
@@ -887,6 +895,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
   const isEditingQueuedMessage = editingQueuedAttachments !== null;
+  const [inputLoop] = useState(createInputLoop);
+  const startLoopTurn = useOrchestrationCommand(startComposerTurn, { reportFailure: false });
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -2136,6 +2146,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     textChanged: boolean,
     fromHistory = false,
   ) => {
+    if (textChanged && nextPrompt !== promptRef.current) inputLoop.stop();
     refreshWorkspaceSnapshotOnTyping();
     const updateTrigger = () => {
       if (textChanged) {
@@ -3055,6 +3066,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly staysInThread?: boolean;
     },
   ) => {
+    if (inputLoop.getSnapshot().phase === "sending") {
+      event?.preventDefault();
+      return false;
+    }
+    inputLoop.stop();
     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
@@ -3350,11 +3366,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
-  const { suggestion: promptSuggestion, dismiss: dismissPromptSuggestion } = usePromptSuggestion(
-    environmentId,
-    activeThread,
-    activeThreadRuns,
-  );
+  const {
+    suggestion: promptSuggestion,
+    dismiss: dismissPromptSuggestion,
+    offer: loopOffer,
+    enabled: suggestionsEnabled,
+  } = usePromptSuggestion(environmentId, activeThread, activeThreadRuns);
   // After /clear the next message starts a fresh session that cannot see what the suggestion refers to.
   const freshSessionArmed = useFreshSessionArmed(scopedThreadKey(routeThreadRef));
   // Offered only where the default placeholder would show, so it never hides a pending question.
@@ -3610,6 +3627,114 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     holdsNoAttachedContext &&
     parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
   const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
+  const showInputLoop =
+    suggestionsEnabled &&
+    routeKind !== "draft" &&
+    inputLoopAvailable(activeThread?.latestRun) &&
+    canOperateThread &&
+    !isEditingQueuedMessage &&
+    !hiddenThread &&
+    !backgroundThread &&
+    pendingApprovals.length === 0 &&
+    incomingPendingUserInputs.length === 0;
+  const loopBlocked =
+    !showInputLoop ||
+    submissionBlocked ||
+    environmentUnavailable !== null ||
+    attachmentBlockReason !== null ||
+    isSendBusy ||
+    isRevertingCheckpoint ||
+    composerSendHeld ||
+    isPreparingWorktree ||
+    !holdsNoAttachedContext ||
+    replyTo !== null ||
+    voiceInputActive ||
+    speechInput.preparing ||
+    freshSessionArmed ||
+    keys.length > 0 ||
+    multipleModelSelections !== null ||
+    draftRunsLocally ||
+    projectSelectionRequired ||
+    showProviderUnavailable ||
+    activeThread?.runtimeMode !== runtimeMode ||
+    (props.resumeCompactionTokens !== null && !props.keepFullHistory);
+  const loopDisabled = loopBlocked || prompt.length > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publish committed editor and connection state to the foreground countdown
+  useLayoutEffect(() => {
+    if (!showInputLoop) return inputLoop.stop();
+    inputLoop.update({
+      scope: JSON.stringify([
+        environmentId,
+        activeThreadId,
+        composerDraftTargetKey,
+        runtimeMode,
+        selectedModelSelection,
+      ]),
+      blocked: loopBlocked || threadOwesWork(),
+      latestRun: activeThread?.latestRun ?? null,
+      runs: activeThreadRuns,
+      suggestion: offeredPromptSuggestion !== null ? loopOffer : null,
+      readDraft: () => {
+        const draft = getComposerDraft(composerDraftTarget);
+        return composerMountedRef.current &&
+          !view.document.hidden &&
+          composerDraftTargetKeyRef.current === composerDraftTargetKey &&
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+          !pendingDraftWork.has(attachmentTargetKey) &&
+          !hasPendingKeys(attachmentTargetKey) &&
+          countPreparingComposerImages(attachmentTargetKey) === 0 &&
+          !composerDraftHasNonPromptContent(draft) &&
+          (draft?.prompt ?? "") === promptRef.current
+          ? promptRef.current
+          : null;
+      },
+      writeDraft: (text) => {
+        applyPromptReplacementStable(0, promptRef.current.length, text, {
+          focusEditorAfterReplace: false,
+        });
+      },
+      send: async (offer) => {
+        if (!activeThreadId) return null;
+        const messageId = newMessageId();
+        const result = await startLoopTurn({
+          environmentId,
+          input: inputLoopTurn(offer, messageId, {
+            threadId: activeThreadId,
+            creationSource: "web",
+            runtimeMode,
+            interactionMode: "default",
+            modelSelection: selectedModelSelection,
+          }),
+        });
+        return result._tag === "Success" ? messageId : null;
+      },
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop the timer as soon as its owner window goes away
+  useLayoutEffect(() => {
+    if (!showInputLoop) return;
+    const onHide = () => {
+      if (view.document.hidden) inputLoop.stop();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || inputLoop.getSnapshot().phase === "off")
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      inputLoop.stop();
+    };
+    view.document.addEventListener("visibilitychange", onHide);
+    view.addEventListener("pagehide", inputLoop.stop);
+    view.addEventListener("blur", inputLoop.stop);
+    view.addEventListener("keydown", escape, true);
+    return () => {
+      view.document.removeEventListener("visibilitychange", onHide);
+      view.removeEventListener("pagehide", inputLoop.stop);
+      view.removeEventListener("blur", inputLoop.stop);
+      view.removeEventListener("keydown", escape, true);
+      inputLoop.stop();
+    };
+  }, [inputLoop, view, showInputLoop]);
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -5170,6 +5295,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
+          {showInputLoop ? <InputLoopBanner loop={inputLoop} disabled={loopDisabled} /> : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -5561,6 +5687,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {showInputLoop ? (
+                  <InputLoopButton loop={inputLoop} disabled={loopDisabled} />
+                ) : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

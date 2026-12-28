@@ -594,7 +594,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }, [environmentId, projectId]);
 
   const projection = thread?.projection ?? null;
-  const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
+  const { suggestion: promptSuggestion, enabled: suggestionsEnabled } = usePromptSuggestion(
+    environmentId,
+    shell,
+    projection?.runs ?? [],
+  );
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
@@ -1285,6 +1289,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
+      loop:
+        suggestionsEnabled &&
+        focused &&
+        shell?.latestRun &&
+        projection?.runs &&
+        approval === null &&
+        userInput === null
+          ? { latestRun: shell.latestRun, runs: projection.runs, runtimeMode: shell.runtimeMode }
+          : null,
       onStop: stableStop,
       onResume: stableResume,
       onBackgroundWorkRefusal: showBackgroundWork,
@@ -1293,6 +1306,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       composerApprovals,
       promptSuggestion,
+      suggestionsEnabled,
+      focused,
+      shell?.latestRun,
+      shell?.runtimeMode,
+      projection?.runs,
       runControls,
       showBackgroundWork,
       stableResume,

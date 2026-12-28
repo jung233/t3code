@@ -53,6 +53,14 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Retry a stalled handshake.** Android retries T3 after a one-second stall and keeps the tunnel open. A slower relay gets an extended attempt every sixth try. Once the WebSocket opens, the app gives the workspace time to sync.
 - **Remember private addresses.** Android uses the computer’s MagicDNS name and saves its verified tailnet IP in encrypted storage for fallback.
 
+### Input Loop
+
+Turn on **Suggest next prompt** in Settings. In an existing conversation on desktop, web or Android, clear the message box, select the loop icon, choose a send limit (1–20, default 3) and select **Start**. Input Loop starts off in each conversation.
+
+Each suggested prompt appears in the message box for five seconds before it sends. The counter tracks confirmed sends. Select **Cancel** or edit the text to stop the loop and keep the draft. On desktop and web, **Esc** also cancels the loop.
+
+The loop stops at the limit, when you leave the conversation or the app, when the connection drops, or when the agent needs an approval or an answer. Start it again when you’re ready.
+
 ### Context window and reply speed
 
 Since [Raymond 0.6 on Nightly 6820](https://github.com/jung233/t3code/releases/tag/v0.1.19-nightly.20261226.6820-raymond-branch-0.6), reply speed appears beside the model picker on desktop and above the message box on Android. In a narrow browser window, tap the ring or speedometer to see the details.
