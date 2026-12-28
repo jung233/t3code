@@ -21,6 +21,7 @@ import {
   parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
   probeTailscaleHttpsEndpoint,
+  readTailscaleServeRootHolder,
   readTailscaleStatus,
   TailscaleCommandExitError,
 } from "./tailscale.ts";
@@ -547,6 +548,35 @@ describe("tailscale", () => {
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("keeps another app's saved root when our route also has a former name", () =>
+    Effect.gen(function* () {
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => ({
+          stdout:
+            args[0] === "status"
+              ? tailscaleStatusJson
+              : JSON.stringify({
+                  TCP: { "8443": { HTTPS: true } },
+                  Web: {
+                    "former.tail.ts.net:8443": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
+                    },
+                    "desktop.tail.ts.net:8443": {
+                      Handlers: { "/": { Proxy: "http://127.0.0.1:9000" } },
+                    },
+                  },
+                }),
+        })),
+        Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(false) }),
+      );
+      const holder = yield* readTailscaleServeRootHolder(8443, {
+        host: "127.0.0.1",
+        port: 3773,
+      }).pipe(Effect.provide(layer));
+      assert.equal(holder, "other");
     }),
   );
 
