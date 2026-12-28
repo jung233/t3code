@@ -49,6 +49,8 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 const downloadFile = vi.fn();
 vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+const openDocument = vi.fn();
+vi.mock("./useOpenSystemDocument", () => ({ useOpenSystemDocument: () => openDocument }));
 const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock("~/localApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/localApi")>();
@@ -98,6 +100,32 @@ function openContextMenu(row: HTMLElement) {
 }
 
 describe("FileBrowserPanel", () => {
+  it("opens a document once per click and uses preview when the system has no viewer", async () => {
+    using _listing = withDirectoryListing([{ path: "forecast.xlsx", kind: "file" }]);
+    const onOpenFile = vi.fn();
+    openDocument.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("forecast.xlsx")).not.toBeNull());
+    const row = findTreeRow("forecast.xlsx")!;
+    row.click();
+    await vi.waitFor(() => expect(openDocument).toHaveBeenCalledWith("/repo", "forecast.xlsx"));
+    expect(onOpenFile).not.toHaveBeenCalled();
+    row.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("forecast.xlsx", "preview"));
+    expect(openDocument).toHaveBeenCalledTimes(2);
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+  });
+
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
     await using _screen = await render(

@@ -17,6 +17,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
+  type ReplyProgress,
 } from "@t3tools/contracts/orchestrationV2";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1170,19 +1171,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   );
   // Keep this per-batch streaming path untraced for the same reason as applyEventsLocked.
   const receiveItems = Effect.fnUntraced(function* (
-    received: ReadonlyArray<readonly [input: unknown, item: OrchestrationV2ThreadStreamItem]>,
+    received: ReadonlyArray<
+      readonly [input: unknown, item: OrchestrationV2ThreadStreamItem | ReplyProgress]
+    >,
   ) {
     yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
         let completes = false;
+        let progress: ReplyProgress | undefined;
         for (const [input, item] of received) {
           if (input !== attempt) continue;
+          if (item.kind === "reply-progress") {
+            progress = item;
+            continue;
+          }
           catchUp.push(item);
           if (item.kind === "synchronized") {
             completes = true;
             // Set before the held items apply, so a save of them carries the id they came with.
             eventLogId = item.eventLogId ?? eventLogId;
           }
+        }
+        if (progress) {
+          const replyProgress = progress;
+          yield* SubscriptionRef.update(state, (current) => ({ ...current, replyProgress }));
         }
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
@@ -1910,6 +1922,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   }
                 : {}),
               acceptDedupedBodies: true as const,
+              acceptSpeed: true as const,
               ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
               acceptCompactItemBodies: true as const,
             };

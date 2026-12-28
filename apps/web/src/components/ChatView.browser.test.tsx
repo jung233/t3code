@@ -84,6 +84,7 @@ import {
   dispatchedCommands,
   installFakeEnvironment,
   pushThreadEvent,
+  pushThreadSnapshot,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -1079,6 +1080,82 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
   ).toEqual([terminalRecord]);
+});
+
+it("previews the current suggestion, cancels to a draft and stops on editing", async () => {
+  const thread = threadWithHistory("thread-input-loop-cancel", 1);
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+    acceptCommands: true,
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId: thread.runs[0]!.id, text: "Check the change" }).pipe(
+      Stream.concat(Stream.never),
+    ),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const button = page.getByRole("button", { name: "Input Loop", exact: true });
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  await button.click();
+  await page.getByRole("button", { name: "Decrease send limit" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toHaveTextContent("Check the change");
+  await expect.element(page.getByText("0/2", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Sending in 5s")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Check the change");
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await button.click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Check the change");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{End} now");
+  await expect.element(button).toHaveAttribute("aria-pressed", "false");
+  await expect.element(editor).toHaveTextContent("Check the change now");
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
+});
+
+it("dispatches one conditional turn through Input Loop after a full countdown", async () => {
+  const thread = threadWithHistory("thread-input-loop-submit", 1);
+  const runId = thread.runs[0]!.id;
+  using _environment = installFakeEnvironment([thread], {
+    settings: { promptSuggestionsEnabled: true },
+    acceptCommands: true,
+  });
+  using _suggestion = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion, () =>
+    Stream.make({ runId, text: "Review the tests" }).pipe(Stream.concat(Stream.never)),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByRole("button", { name: "Input Loop", exact: true }).click();
+  const less = page.getByRole("button", { name: "Decrease send limit" });
+  await less.click();
+  await less.click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Review the tests");
+  const sends = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  expect(sends()).toHaveLength(0);
+  await vi.waitFor(() => expect(sends()).toHaveLength(1), { timeout: 8_000 });
+  expect(sends()[0]).toMatchObject({
+    expectedLatestRunId: runId,
+    threadId: thread.id,
+    text: "Review the tests",
+    commandId: `input-loop:${runId}`,
+    dispatchMode: { type: "start_immediately" },
+  });
+  const updated = threadWithHistory(thread.id, 2);
+  pushThreadSnapshot({
+    ...updated,
+    runs: [thread.runs[0]!, { ...updated.runs[1]!, userMessageId: sends()[0]!.messageId }],
+  });
+  await expect.element(page.getByText("Loop complete")).toBeVisible();
+  await expect.element(page.getByText("1/1", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .not.toHaveTextContent("Review the tests");
+  expect(sends()).toHaveLength(1);
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {

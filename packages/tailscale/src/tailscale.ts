@@ -762,22 +762,26 @@ const readCurrentMagicDnsName = readTailscaleOutput("status", [
 );
 
 /**
- * Who holds the root of `servePort`: nobody, the server at `target`, only dead routes (an unclean
- * exit leaves one on a loopback port, a machine rename one under the old name), or another live
- * server or app, whose route must be left alone.
+ * Classifies the Serve root by owner and liveness. A machine rename leaves this server's
+ * own route under its earlier name. Other apps retain their routes even when offline.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
   function* (servePort: number, target: { readonly host: string; readonly port: number }) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
     if (holders.length === 0) return "none" as const;
-    const ours = holders.flatMap((holder) => (holder.ours ? [holder.host] : []));
-    if (ours.length > 0) {
+    const others = holders.filter((holder) => !holder.ours);
+    if (others.length === 0) {
       const currentName = yield* readCurrentMagicDnsName.pipe(Effect.orElseSucceed(() => null));
-      if (currentName === null || ours.includes(currentName)) return "ours" as const;
+      if (
+        currentName === null ||
+        holders.some((holder) => holder.ours && holder.host === currentName)
+      )
+        return "ours" as const;
+      return "renamed" as const;
     }
-    const live = yield* Effect.forEach(holders, (holder) => {
-      if (holder.ours) return Effect.succeed(false);
+    if (others.length !== holders.length) return "other" as const;
+    const live = yield* Effect.forEach(others, (holder) => {
       return holder.loopback === undefined
         ? Effect.succeed(true)
         : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host);
@@ -812,8 +816,8 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
 
 /**
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
- * scope, leaving another live server's route alone, claiming the port once it is empty or holds
- * only dead routes, and turning off only the root route we still own on release. Returns whether
+ * scope, claiming an empty root and preserving other applications' saved routes even while
+ * they are offline. Releases only the root route we still own. Returns whether
  * startup published the route.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
@@ -841,16 +845,16 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
     Effect.tap((holder) =>
       Effect.sync(() => {
-        if (holder !== "other") mayOwnRoute = true;
+        if (holder === "ours" || holder === "none" || holder === "renamed") mayOwnRoute = true;
       }),
     ),
   );
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
       const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
-      if (holder === "other" || holder === "unreadable") {
+      if (holder === "other" || holder === "dead" || holder === "unreadable") {
         yield* Effect.logWarning(
-          holder === "other"
+          holder === "other" || holder === "dead"
             ? "Tailscale Serve left off; its port already serves another server or app"
             : "Tailscale Serve left off; its current routes could not be read",
           { localPort: route.localPort, servePort: route.servePort },
@@ -938,12 +942,11 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
 
   if (configured === null) return false;
 
-  // Startup can fail to publish and the route can go stale later, so whoever finds the port
-  // empty or holding only dead routes takes it.
+  // Republish on a free root or after this machine changes its MagicDNS name.
   yield* Effect.sleep(TAILSCALE_SERVE_REPAIR_INTERVAL).pipe(
     Effect.andThen(readHolder),
     Effect.flatMap((holder) =>
-      holder === "none" || holder === "dead"
+      holder === "none" || holder === "renamed"
         ? ensureTailscaleServe({
             localPort: configured.route.localPort,
             servePort: configured.route.servePort,

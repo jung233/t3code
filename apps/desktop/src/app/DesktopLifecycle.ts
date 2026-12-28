@@ -22,6 +22,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { observeDisplayPower } from "../window/WindowsDisplayPower.ts";
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
   "DesktopLifecycleRelaunchError",
@@ -278,6 +279,16 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
+    if (environment.platform === "win32") {
+      yield* electronApp.on(
+        "browser-window-created",
+        (_event: Electron.Event, win: Electron.BrowserWindow) => {
+          void observeDisplayPower(win).catch((cause) =>
+            runEffect(Effect.logWarning("Windows display notifications unavailable", cause)),
+          );
+        },
+      );
+    }
     yield* electronTheme.onUpdated(() => {
       void runEffect(
         desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),

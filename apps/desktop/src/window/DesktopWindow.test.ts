@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
@@ -230,6 +231,7 @@ const layerDesktopEnvironmentFor = (platform: NodeJS.Platform) =>
     Layer.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix,
         DesktopConfig.layerTest({
           T3CODE_PORT: "3773",
           VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
@@ -376,6 +378,7 @@ function layerTest(input: {
             }),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
+          openPath: () => Effect.succeed(false),
           showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,

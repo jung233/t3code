@@ -20,6 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
+  type ReplyTiming,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
@@ -228,6 +229,7 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
+  readonly replyTiming?: ReplyTiming | null;
   /** When the event arrived, for a write that a storage outage may hold until later. */
   readonly observedAt?: DateTime.Utc;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
@@ -492,6 +494,7 @@ export const layer: Layer.Layer<
             ...stored,
             status: terminal.status,
             completedAt: stored.completedAt ?? input.observedAt ?? (yield* DateTime.now),
+            ...(input.replyTiming ? { replyTiming: input.replyTiming } : {}),
             ...(promptDropped ? { promptDropped: true } : {}),
           },
         }),

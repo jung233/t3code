@@ -10,6 +10,38 @@ import {
 
 const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
 
+const SYSTEM_DOCUMENT_TYPES = new Map([
+  ["pdf", "application/pdf"],
+  ["doc", "application/msword"],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["xls", "application/vnd.ms-excel"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12"],
+  ["ppt", "application/vnd.ms-powerpoint"],
+  ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ["pps", "application/vnd.ms-powerpoint"],
+  ["ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"],
+  ["odt", "application/vnd.oasis.opendocument.text"],
+  ["ods", "application/vnd.oasis.opendocument.spreadsheet"],
+  ["odp", "application/vnd.oasis.opendocument.presentation"],
+  ["rtf", "application/rtf"],
+  ["csv", "text/csv"],
+  ["tsv", "text/tab-separated-values"],
+  ["epub", "application/epub+zip"],
+  ["wps", "application/vnd.ms-works"],
+  ["et", "application/vnd.ms-excel"],
+  ["dps", "application/vnd.ms-powerpoint"],
+]);
+
+/** Only a file's final extension can select a system viewer. Pass a decoded path or filename. */
+export function systemDocumentMimeType(path: string): string | null {
+  if (isNetworkPath(path) || /[:?*<>"|\p{Cc}]/u.test(path.replace(/^[a-z]:[\\/]/i, ""))) {
+    return null;
+  }
+  const extension = /\.([a-z0-9]+)$/i.exec(path)?.[1];
+  return extension ? (SYSTEM_DOCUMENT_TYPES.get(extension.toLowerCase()) ?? null) : null;
+}
+
 // GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
 const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
 

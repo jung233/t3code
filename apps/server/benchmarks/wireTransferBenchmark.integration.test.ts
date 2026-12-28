@@ -52,6 +52,7 @@ import {
   type OrchestrationV2SubscribeShellInput,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
+  type ReplyProgress,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -181,6 +182,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactIds: true,
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
+  acceptSpeed: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
 } satisfies Required<
@@ -1167,7 +1169,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         client: MeasuredWsClient,
         input: { readonly threadId: ThreadId; readonly afterSequence?: number },
       ) {
-        const queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+        const queue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | ReplyProgress>();
         yield* client.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
           ...CLIENT_THREAD_SUBSCRIPTION,
           ...input,

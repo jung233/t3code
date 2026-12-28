@@ -13,6 +13,7 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -54,6 +55,7 @@ import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
+import { useOpenSystemDocument } from "./useOpenSystemDocument";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -205,6 +207,7 @@ export default function FileBrowserPanel({
   const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const openSystemDocument = useOpenSystemDocument(environmentId);
   const copyFile = useFileCopy(environmentId);
   const {
     entries: directoryEntries,
@@ -793,17 +796,32 @@ export default function FileBrowserPanel({
             ) {
               return;
             }
+            // Only an explicit click should launch an app. Selection also changes on arrows and reveals.
+            const row = event.nativeEvent.composedPath().find(
+              (node): node is HTMLElement =>
+                node instanceof HTMLElement && node.hasAttribute("data-item-path"),
+            );
+            const documentPath = row?.getAttribute("data-item-path");
+            if (
+              openSystemDocument &&
+              documentPath &&
+              entryKindsRef.current.get(documentPath) === "file" &&
+              systemDocumentMimeType(documentPath)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.detail > 1) return;
+              const preview = () => onOpenFile(panelPath(documentPath), "preview");
+              void openSystemDocument(cwd, panelPath(documentPath)).then((opened) => {
+                if (!opened) preview();
+              }, preview);
+              return;
+            }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
             const selected = model.getSelectedPaths();
             const path = selected.length === 1 ? selected[0] : undefined;
             if (!path || entryKindsRef.current.get(path) !== "file") return;
-            const clickedSelectedRow = event.nativeEvent
-              .composedPath()
-              .some(
-                (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
-              );
-            if (!clickedSelectedRow) return;
+            if (documentPath !== path) return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}

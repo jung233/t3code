@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { openMobileSideChatDraft } from "@t3tools/client-runtime/side-thread";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -43,7 +45,11 @@ import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import {
   armLiveActivityForThread,
   isCurrentQueuedRunEdit,
@@ -169,6 +175,100 @@ function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
       if (shell !== null) finish(true);
     });
   });
+}
+
+function canAskAboutSelection(source: ScopedThreadRef) {
+  const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(source));
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadOutlineAtom(source));
+  const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(source));
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(source.environmentId));
+  return (
+    shell !== null &&
+    thread !== null &&
+    shell.lineage.sideChat !== true &&
+    shell.lineage.relationshipToParent !== "subagent" &&
+    config?.environment.capabilities.sideChats === true &&
+    readEnvironmentScope(source.environmentId, AuthOrchestrationOperateScope) &&
+    !orchestrationV2WorktreePending(
+      thread.projection.thread.worktreePath ?? null,
+      thread.projection.runs,
+    ) &&
+    !requests?.approvals.length &&
+    !requests?.userInputs.length &&
+    isCurrentQueuedRunEdit(source, null)
+  );
+}
+
+export async function quoteOnMobile(input: {
+  readonly source: ScopedThreadRef;
+  readonly citation: AssistantCitation;
+  readonly insert: (target: ScopedThreadRef, citation: AssistantCitation) => boolean;
+  readonly stillOnSource: () => boolean;
+  readonly open: (target: ScopedThreadRef) => void;
+}) {
+  const { source, citation, stillOnSource } = input;
+  if (!canAskAboutSelection(source)) {
+    input.insert(source, citation);
+    return;
+  }
+  const cite = mNow(msg({ context: "verb, quote selected text" })`Cite`);
+  const choice = await showAlert(cite, citation.text.slice(0, 140), [
+    { title: mNow(msg("Cancel")), style: "cancel" },
+    { title: cite },
+    { title: mNow(msg("Ask in side chat")) },
+  ]);
+  if (!stillOnSource()) return;
+  if (choice === 1) input.insert(source, citation);
+  if (choice !== 2 || !canAskAboutSelection(source)) return;
+  const target = { environmentId: source.environmentId, threadId: ThreadId.make(randomUUID()) };
+  const result = await openMobileSideChatDraft({
+    ...input,
+    target,
+    waitForShell: waitForThreadShell,
+    fork: async ({ environmentId, threadId }) => {
+      const created = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.forkSideChat,
+        {
+          environmentId,
+          input: {
+            commandId: CommandId.make(randomUUID()),
+            sourceThreadId: source.threadId,
+            targetThreadId: threadId,
+            title: mNow(msg("Side chat")),
+            creationSource: "mobile",
+          },
+        },
+        { reportFailure: false },
+      );
+      if (created._tag !== "Failure") return true;
+      if (!isAtomCommandInterrupted(created) && stillOnSource()) {
+        void showAlert(
+          mNow(msg("Side chat not started")),
+          failureMessage(created, mNow(msg("Could not start a side chat."))),
+        );
+      }
+      return false;
+    },
+  });
+  if (result === "quote-failed") {
+    void runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.delete,
+      {
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, onlyIfUnused: true },
+      },
+      { reportFailure: false },
+    );
+    if (stillOnSource())
+      void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+  } else if (result === "delayed" && stillOnSource()) {
+    void showAlert(
+      mNow(msg("Side chat")),
+      mNow(msg("The side chat was created, but it did not reach this device.")),
+    );
+  }
 }
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
