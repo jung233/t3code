@@ -23,7 +23,12 @@ import {
   type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { DesktopServerExposureState, DesktopWslState, MeshCommand, MeshStatus } from "@t3tools/contracts/ipc";
+import type {
+  DesktopServerExposureState,
+  DesktopWslState,
+  MeshCommand,
+  MeshStatus,
+} from "@t3tools/contracts/ipc";
 import { allowsPreviewTunnel, isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -500,14 +505,15 @@ function ConnectionsSettingsContent({
     if (!meshBridge || meshBusy) return;
     setMeshBusy(true);
     setMeshError("");
-    try {
+    const applyChange = async () => {
       setMesh(await meshBridge(cmd));
       if (cmd.action === "revoke" || cmd.action === "logout") {
-        const prefixes = mesh?.peers.flatMap((peer) =>
-          (cmd.action === "logout" || peer.id === cmd.id) && peer.sessionPrefix
-            ? [peer.sessionPrefix]
-            : [],
-        ) ?? [];
+        const prefixes =
+          mesh?.peers.flatMap((peer) =>
+            (cmd.action === "logout" || peer.id === cmd.id) && peer.sessionPrefix
+              ? [peer.sessionPrefix]
+              : [],
+          ) ?? [];
         if (accessEnvironmentId === null) return;
         for (const session of accessLists?.clientSessions ?? []) {
           if (!session.current && prefixes.some((prefix) => session.sessionId.startsWith(prefix))) {
@@ -521,11 +527,14 @@ function ConnectionsSettingsContent({
           }
         }
       }
-    } catch (error) {
-      setMeshError(error instanceof Error ? error.message : gt`Check embedded Tailscale settings.`);
-    } finally {
-      setMeshBusy(false);
-    }
+    };
+    await applyChange()
+      .catch((error: unknown) => {
+        setMeshError(
+          error instanceof Error ? error.message : gt`Check embedded Tailscale settings.`,
+        );
+      })
+      .finally(() => setMeshBusy(false));
   };
   const authAccessChanges = useEnvironmentQuery(
     showsAccess && canReadAccess && accessEnvironmentId !== null
@@ -764,8 +773,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
   const canSetUpTailscaleServe =
     tailscaleHttpsEndpoint !== null || isTailscaleDetectionSkipped(desktopServerExposureState);
-  const systemPairing = tailscaleEnabled && !mesh?.enabled && tailscaleHttpsEndpoint?.status === "available"
-    ? tailscaleHttpsEndpoint : null;
+  const systemPairing =
+    tailscaleEnabled && !mesh?.enabled && tailscaleHttpsEndpoint?.status === "available"
+      ? tailscaleHttpsEndpoint
+      : null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -773,7 +784,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     meshBridge && mesh?.enabled && mesh.phase === "online" && mesh.url
       ? {
           id: "meshdesk-embedded:" + mesh.url,
-          provider: { id: "meshdesk", label: gt`Tailscale · raymond-branch`, kind: "private-network", isAddon: false },
+          provider: {
+            id: "meshdesk",
+            label: gt`Tailscale · raymond-branch`,
+            kind: "private-network",
+            isAddon: false,
+          },
           label: mesh.system ? gt`Reuse system Tailscale` : gt`Embedded Tailscale`,
           httpBaseUrl: mesh.url,
           wsBaseUrl: mesh.url.replace(/^http/u, "ws"),
@@ -1101,7 +1117,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         <Switch
           checked={tailscaleEnabled}
           disabled={
-            isUpdatingTailscaleServe || meshBusy ||
+            isUpdatingTailscaleServe ||
+            meshBusy ||
             (!tailscaleEnabled && (mesh?.enabled || !canSetUpTailscaleServe))
           }
           onCheckedChange={(checked) => {
@@ -1360,89 +1377,175 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     <SettingsRow
                       title={gt`Reuse system Tailscale`}
                       description={
-                        mesh.system ? mesh.error || meshError || (mesh.phase === "online"
-                          ? gt`Private TLS · Scan with Embedded Tailscale on Android.`
-                          : gt`Connecting…`)
-                        : mesh.enabled ? gt`Turn off Embedded Tailscale to use the existing service.`
-                        : tailscaleEnabled ? gt`Turn off HTTPS Serve to switch to a private link.`
-                        : gt`Use this PC’s Tailscale account and approve phones here. Private TLS on TCP 443.`
+                        mesh.system
+                          ? mesh.error ||
+                            meshError ||
+                            (mesh.phase === "online"
+                              ? gt`Private TLS · Scan with Embedded Tailscale on Android.`
+                              : gt`Connecting…`)
+                          : mesh.enabled
+                            ? gt`Turn off Embedded Tailscale to use the existing service.`
+                            : tailscaleEnabled
+                              ? gt`Turn off HTTPS Serve to switch to a private link.`
+                              : gt`Use this PC’s Tailscale account and approve phones here. Private TLS on TCP 443.`
                       }
-                      control={<Switch
-                        aria-label={gt`Reuse system Tailscale`}
-                        checked={mesh.enabled && mesh.system === true}
-                        disabled={meshBusy || isUpdatingTailscaleServe || (mesh.enabled
-                          ? !mesh.system : tailscaleEnabled || Boolean(remoteClientsDenial))}
-                        onCheckedChange={(checked) => void changeMesh({ action: checked ? "reuse" : "disable" })}
-                      />}
+                      control={
+                        <Switch
+                          aria-label={gt`Reuse system Tailscale`}
+                          checked={mesh.enabled && mesh.system === true}
+                          disabled={
+                            meshBusy ||
+                            isUpdatingTailscaleServe ||
+                            (mesh.enabled
+                              ? !mesh.system
+                              : tailscaleEnabled || Boolean(remoteClientsDenial))
+                          }
+                          onCheckedChange={(checked) =>
+                            void changeMesh({ action: checked ? "reuse" : "disable" })
+                          }
+                        />
+                      }
                     />
                     <SettingsRow
                       title={gt`Embedded Tailscale`}
                       description={
-                        mesh.system ? gt`Turn off Reuse system Tailscale to switch to the embedded node.`
-                        : mesh.error || meshError || (tailscaleEnabled
-                          ? gt`Turn off HTTPS Serve to switch to the embedded node.`
-                          : mesh.phase === "online" ? (mesh.url?.endsWith(".t3mesh.invalid")
-                            ? gt`Private TLS · Scan with Embedded Tailscale on Android.` : mesh.url)
-                          : mesh.phase === "login" ? gt`Sign in to your existing tailnet.`
-                          : mesh.enabled ? gt`Connecting…` : gt`Use a private node just for this app.`)
+                        mesh.system
+                          ? gt`Turn off Reuse system Tailscale to switch to the embedded node.`
+                          : mesh.error ||
+                            meshError ||
+                            (tailscaleEnabled
+                              ? gt`Turn off HTTPS Serve to switch to the embedded node.`
+                              : mesh.phase === "online"
+                                ? mesh.url?.endsWith(".t3mesh.invalid")
+                                  ? gt`Private TLS · Scan with Embedded Tailscale on Android.`
+                                  : mesh.url
+                                : mesh.phase === "login"
+                                  ? gt`Sign in to your existing tailnet.`
+                                  : mesh.enabled
+                                    ? gt`Connecting…`
+                                    : gt`Use a private node just for this app.`)
                       }
-                      control={<Switch
-                        aria-label={gt`Embedded Tailscale`}
-                        checked={mesh.enabled && !mesh.system}
-                        disabled={meshBusy || isUpdatingTailscaleServe || Boolean(mesh.system) || (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))}
-                        onCheckedChange={(checked) => void changeMesh({ action: checked ? "enable" : "disable" })}
-                      />}
+                      control={
+                        <Switch
+                          aria-label={gt`Embedded Tailscale`}
+                          checked={mesh.enabled && !mesh.system}
+                          disabled={
+                            meshBusy ||
+                            isUpdatingTailscaleServe ||
+                            Boolean(mesh.system) ||
+                            (!mesh.enabled && (tailscaleEnabled || Boolean(remoteClientsDenial)))
+                          }
+                          onCheckedChange={(checked) =>
+                            void changeMesh({ action: checked ? "enable" : "disable" })
+                          }
+                        />
+                      }
                     />
                     {mesh.enabled ? (
                       <SettingsRow
                         title={gt`Device access`}
                         description={gt`Create a pairing link under Authorized clients. Scan it on your phone and approve the device here.`}
-                        control={<div className="flex flex-wrap gap-2">
-                          {mesh.loginUrl ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "login" })}>{gt`Sign in`}</Button> : null}
-                          {mesh.phase === "error" ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: mesh.system ? "reuse" : "enable" })}>{gt`Retry`}</Button> : null}
-                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: "logout" })}>{mesh.system ? gt`Forget T3 Code devices` : gt`Sign out`}</Button>
-                        </div>}
+                        control={
+                          <div className="flex flex-wrap gap-2">
+                            {mesh.loginUrl ? (
+                              <Button
+                                size="sm"
+                                disabled={meshBusy}
+                                onClick={() => void changeMesh({ action: "login" })}
+                              >{gt`Sign in`}</Button>
+                            ) : null}
+                            {mesh.phase === "error" ? (
+                              <Button
+                                size="sm"
+                                disabled={meshBusy}
+                                onClick={() =>
+                                  void changeMesh({ action: mesh.system ? "reuse" : "enable" })
+                                }
+                              >{gt`Retry`}</Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={meshBusy}
+                              onClick={() => void changeMesh({ action: "logout" })}
+                            >
+                              {mesh.system ? gt`Forget T3 Code devices` : gt`Sign out`}
+                            </Button>
+                          </div>
+                        }
                       />
                     ) : null}
                     {mesh.enabled && mesh.lan !== undefined ? (
                       <>
                         <SettingsRow
                           title={gt`LAN access`}
-                          description={mesh.lan.length > 0
-                            ? gt`Choose which private IPv4 addresses accept T3 Code connections.`
-                            : gt`No private IPv4 addresses found.`}
+                          description={
+                            mesh.lan.length > 0
+                              ? gt`Choose which private IPv4 addresses accept T3 Code connections.`
+                              : gt`No private IPv4 addresses found.`
+                          }
                         />
                         {mesh.lan.map((address) => (
                           <SettingsRow
                             key={address.ip}
                             title={address.ip}
-                            description={address.enabled
-                              ? address.listening ? gt`Listening` : gt`Unavailable`
-                              : gt`Disabled`}
-                            control={<Switch
-                              aria-label={gt`Allow connections on ${{ ip: address.ip }}`}
-                              checked={address.enabled}
-                              disabled={meshBusy}
-                              onCheckedChange={(checked) => void changeMesh({
-                                action: checked ? "allow-lan" : "deny-lan",
-                                id: address.ip,
-                              })}
-                            />}
+                            description={
+                              address.enabled
+                                ? address.listening
+                                  ? gt`Listening`
+                                  : gt`Unavailable`
+                                : gt`Disabled`
+                            }
+                            control={
+                              <Switch
+                                aria-label={gt`Allow connections on ${{ ip: address.ip }}`}
+                                checked={address.enabled}
+                                disabled={meshBusy}
+                                onCheckedChange={(checked) =>
+                                  void changeMesh({
+                                    action: checked ? "allow-lan" : "deny-lan",
+                                    id: address.ip,
+                                  })
+                                }
+                              />
+                            }
                           />
                         ))}
                       </>
                     ) : null}
-                    {mesh.peers.map((peer) =>
+                    {mesh.peers.map((peer) => (
                       <SettingsRow
                         key={peer.id}
                         title={peer.name}
-                        description={peer.code + " · " + (peer.allowed ? gt`Approved` : gt`Pending approval`)}
-                        control={<div className="flex gap-2">
-                          {!peer.allowed ? <Button size="sm" disabled={meshBusy} onClick={() => void changeMesh({ action: "approve", id: peer.id })}>{gt`Approve`}</Button> : null}
-                          <Button size="sm" variant="outline" disabled={meshBusy} onClick={() => void changeMesh({ action: peer.allowed ? "revoke" : "deny", id: peer.id })}>{peer.allowed ? gt`Revoke` : gt`Deny`}</Button>
-                        </div>}
-                      />,
-                    )}
+                        description={
+                          peer.code + " · " + (peer.allowed ? gt`Approved` : gt`Pending approval`)
+                        }
+                        control={
+                          <div className="flex gap-2">
+                            {!peer.allowed ? (
+                              <Button
+                                size="sm"
+                                disabled={meshBusy}
+                                onClick={() => void changeMesh({ action: "approve", id: peer.id })}
+                              >{gt`Approve`}</Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={meshBusy}
+                              onClick={() =>
+                                void changeMesh({
+                                  action: peer.allowed ? "revoke" : "deny",
+                                  id: peer.id,
+                                })
+                              }
+                            >
+                              {peer.allowed ? gt`Revoke` : gt`Deny`}
+                            </Button>
+                          </div>
+                        }
+                      />
+                    ))}
                   </>
                 ) : null}
                 {renderTailscaleRow()}
