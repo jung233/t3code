@@ -235,46 +235,55 @@ describe("private route readiness", () => {
       }),
   );
 
-  it.effect("retries four silent handshakes and protects a slow config on the fifth socket", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let attempts = 0;
-        let canceled = 0;
-        const test = fixture(Array<TunnelStatus>(10).fill("ready"), {
-          opened: () =>
-            ++attempts <= 4
-              ? Effect.never.pipe(
-                  Effect.onInterrupt(() =>
-                    Effect.sync(() => {
-                      canceled++;
-                    }),
-                  ),
-                )
-              : Effect.void,
-          ready: Effect.sleep("3 seconds"),
-        });
-        const driver = yield* test.driver;
-        const supervisor = yield* Supervisor.make(entry, { initiallyDesired: true }).pipe(
-          Effect.provideService(Driver.ConnectionDriver, driver),
-          Effect.provideService(Connectivity, {
-            status: Effect.succeed("online" as const),
-            changes: Stream.never,
-          }),
-          Effect.provideService(ConnectionWakeups, { changes: Stream.never }),
-        );
-        yield* TestClock.adjust("999 millis");
-        expect(attempts).toBe(1);
-        expect((yield* SubscriptionRef.get(supervisor.state)).stage).toBe("tunnel-opening");
-        yield* TestClock.adjust("3201 millis");
-        expect(attempts).toBe(5);
-        expect(canceled).toBe(4);
-        const syncing = yield* SubscriptionRef.get(supervisor.state);
-        expect(presentConnectionState(syncing).tunnel).toBe("syncing");
-        yield* TestClock.adjust("3 seconds");
-        expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
-        expect(test.events.filter((e) => e === "websocket")).toHaveLength(5);
-      }),
-    ),
+  it.effect.each(["ready", "local"] as const)(
+    "retries four silent handshakes and protects a slow config on the fifth socket (%s)",
+    (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let attempts = 0;
+          let canceled = 0;
+          const test = fixture(Array<TunnelStatus>(10).fill(status), {
+            opened: () =>
+              ++attempts <= 4
+                ? Effect.never.pipe(
+                    Effect.onInterrupt(() =>
+                      Effect.sync(() => {
+                        canceled++;
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ready: Effect.sleep("3 seconds"),
+          });
+          const driver = yield* test.driver;
+          const supervisor = yield* Supervisor.make(entry, { initiallyDesired: true }).pipe(
+            Effect.provideService(Driver.ConnectionDriver, driver),
+            Effect.provideService(Connectivity, {
+              status: Effect.succeed("online" as const),
+              changes: Stream.never,
+            }),
+            Effect.provideService(ConnectionWakeups, { changes: Stream.never }),
+          );
+          yield* TestClock.adjust("999 millis");
+          expect(attempts).toBe(1);
+          expect((yield* SubscriptionRef.get(supervisor.state)).stage).toBe(
+            status === "local" ? "local-opening" : "tunnel-opening",
+          );
+          yield* TestClock.adjust("3201 millis");
+          expect(attempts).toBe(5);
+          expect(canceled).toBe(4);
+          const syncing = yield* SubscriptionRef.get(supervisor.state);
+          expect(syncing.stage).toBe(
+            status === "local" ? "local-synchronizing" : "tunnel-synchronizing",
+          );
+          expect(presentConnectionState(syncing).tunnel).toBe(
+            status === "local" ? "localConnecting" : "syncing",
+          );
+          yield* TestClock.adjust("3 seconds");
+          expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
+          expect(test.events.filter((e) => e === "websocket")).toHaveLength(5);
+        }),
+      ),
   );
 
   it("keeps independently paired routes and isolates addresses learned from private credentials", () => {

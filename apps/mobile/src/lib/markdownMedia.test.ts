@@ -69,6 +69,25 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it.each([
+    ["docm", "application/vnd.ms-word.document.macroenabled.12"],
+    ["xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"],
+    ["pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"],
+  ])(
+    "previews remote .%s links and keeps workspace files in the file screen",
+    (extension, mimeType) => {
+      const href = "https://example.org/reports/Q4." + extension.toUpperCase() + "?download=1";
+      expect(resolveMarkdownMediaPreview(href, input)).toMatchObject({
+        kind: "document",
+        source: { mimeType },
+      });
+      expect(
+        resolveMarkdownMediaPreview("reports/Q4." + extension, { ...input, systemDocuments: true })
+          ?.kind,
+      ).toBe("file");
+    },
+  );
+
   it("hands Android viewers a scoped workspace document and retains positioned source links", () => {
     const android = { ...input, systemDocuments: true };
     expect(resolveMarkdownMediaPreview("reports/Q4.XLSX", android)).toMatchObject({

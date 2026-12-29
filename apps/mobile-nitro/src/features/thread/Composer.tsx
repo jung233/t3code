@@ -56,7 +56,6 @@ import {
   inputLoopTurn,
   type InputLoopContext,
 } from "@t3tools/client-runtime/input-loop";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { InputLoopButton, InputLoopBanner } from "./InputLoopControls.tsx";
