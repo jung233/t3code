@@ -497,13 +497,23 @@ export default function FileBrowserPanel({
       // The listing reaches the tree after this effect, which notifies again.
       if (!childItem || !("expand" in childItem)) return;
       openingPathsRef.current.delete(path);
+      if (model.isSearchOpen()) {
+        // Search shows its matches open without listing them.
+        if (!childItem.isExpanded()) return;
+        openingPathsRef.current.set(treePath(child), remaining - 1);
+        void load(child.path);
+        return;
+      }
       if (childItem.isExpanded()) return;
       openingPathsRef.current.set(treePath(child), remaining - 1);
       childItem.expand();
     };
     // Restoring calls item.expand(), which notifies subscribers synchronously.
     const loadExpanded = coalesceReentrantCalls(() => {
-      if (model.isSearchOpen()) return;
+      if (model.isSearchOpen()) {
+        for (const path of openingPathsRef.current.keys()) openOnlyChild(path);
+        return;
+      }
       let changed = false;
       for (const path of directoryPaths) {
         const item = model.getItem(path);
@@ -555,6 +565,18 @@ export default function FileBrowserPanel({
       controller.abort();
     };
   }, [load, selectedPath]);
+  // Search opens every match itself, so only a click tells which folder to list.
+  const loadDirectoryOpenedInSearch = (path: string) => {
+    const item = model.getItem(path);
+    if (!model.isSearchOpen() || !item || !("isExpanded" in item)) return;
+    if (item.isExpanded()) {
+      openingPathsRef.current.delete(path);
+      return;
+    }
+    openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
+    // A match can sit below folders that are not listed yet. The trailing slash includes the folder.
+    void loadFileAncestors(path, load);
+  };
   const stopFollowingReveal = () => {
     followedRevealRef.current = null;
   };
@@ -796,32 +818,31 @@ export default function FileBrowserPanel({
             ) {
               return;
             }
-            // Only an explicit click should launch an app. Selection also changes on arrows and reveals.
-            const row = event.nativeEvent.composedPath().find(
-              (node): node is HTMLElement =>
-                node instanceof HTMLElement && node.hasAttribute("data-item-path"),
-            );
-            const documentPath = row?.getAttribute("data-item-path");
-            if (
-              openSystemDocument &&
-              documentPath &&
-              entryKindsRef.current.get(documentPath) === "file" &&
-              systemDocumentMimeType(documentPath)
-            ) {
+            const row = event.nativeEvent
+              .composedPath()
+              .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+            const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+            if (!path) return;
+            if (path.endsWith("/")) {
+              loadDirectoryOpenedInSearch(path);
+              return;
+            }
+            if (entryKindsRef.current.get(path) !== "file") return;
+            // Opening a system viewer requires an explicit click on a file.
+            if (openSystemDocument && systemDocumentMimeType(path)) {
               event.preventDefault();
               event.stopPropagation();
               if (event.detail > 1) return;
-              const preview = () => onOpenFile(panelPath(documentPath), "preview");
-              void openSystemDocument(cwd, panelPath(documentPath)).then((opened) => {
+              const documentPath = panelPath(path);
+              const preview = () => onOpenFile(documentPath, "preview");
+              void openSystemDocument(cwd, documentPath).then((opened) => {
                 if (!opened) preview();
               }, preview);
               return;
             }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
             const selected = model.getSelectedPaths();
-            const path = selected.length === 1 ? selected[0] : undefined;
-            if (!path || entryKindsRef.current.get(path) !== "file") return;
-            if (documentPath !== path) return;
+            if (selected.length !== 1 || selected[0] !== path) return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}

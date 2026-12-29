@@ -217,6 +217,20 @@ type Replacement = Fiber.Fiber<
   TracedAttemptFailure
 >;
 
+const isSynchronizing = (stage: ConnectionDriver.ConnectionDriverProgress["stage"]) =>
+  stage === "synchronizing" || stage === "tunnel-synchronizing" || stage === "local-synchronizing";
+
+class EstablishmentProgress {
+  synchronizedRoutes = 0;
+  preparingTarget: ConnectionTarget | undefined;
+
+  readonly record = (progress: ConnectionDriver.ConnectionDriverProgress) =>
+    Effect.sync(() => {
+      this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
+      if (isSynchronizing(progress.stage)) this.synchronizedRoutes += 1;
+    });
+}
+
 type EstablishmentEvent =
   | {
       readonly _tag: "Completed";
@@ -903,9 +917,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* setLease(prepared, Option.some(progress.prepared));
       yield* setLease(
         openingSession,
-        progress.stage === "synchronizing" || progress.stage === "tunnel-synchronizing"
-          ? Option.fromUndefinedOr(progress.session)
-          : Option.none(),
+        isSynchronizing(progress.stage) ? Option.fromUndefinedOr(progress.session) : Option.none(),
       );
     } else {
       yield* setLease(openingSession, Option.none());
@@ -915,22 +927,27 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
+  const stalledSshRouteIds = new Set<string>();
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
-    synchronizedRoutes: Ref.Ref<number>,
+    setup: EstablishmentProgress,
   ) {
     // Only the first attempt after a session leads with its route; retries use the saved order.
     const plan = yield* planFrom(yield* Ref.getAndSet(lastRouteId, Option.none()));
     return yield* driver.connect(
       plan.entry,
       (progress) =>
-        (progress.stage === "synchronizing" || progress.stage === "tunnel-synchronizing"
-          ? Ref.update(synchronizedRoutes, (count) => count + 1)
-          : Effect.void
-        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      { ...plan.options, attempt, silentRouteOffset: Math.max(0, attempt - 1) },
+        setup
+          .record(progress)
+          .pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+      {
+        ...plan.options,
+        attempt,
+        stalledSshRouteIds,
+        silentRouteOffset: Math.max(0, attempt - 1),
+      },
     );
   });
 
@@ -1037,10 +1054,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
-    synchronizedRoutes: Ref.Ref<number>,
+    setup: EstablishmentProgress,
   ) =>
     traceEstablishment(
-      establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes),
+      establishConnection(attempt, nextGeneration, lastFailure, setup),
       attempt,
       nextGeneration,
       pendingRetry,
@@ -1055,7 +1072,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   let replacementReady = false;
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
-  const replacementSynchronizedRoutes = yield* Ref.make(0);
+  let replacementProgress = new EstablishmentProgress();
   // Progress is not published, so the live session stays the one on screen.
   const connectBeside = Effect.fnUntraced(function* (
     lease: ConnectedLease,
@@ -1075,7 +1092,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    setup: EstablishmentProgress,
+  ) {
     yield* Effect.raceAll(
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
         Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
@@ -1085,11 +1105,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
-    return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
-      progress.stage === "synchronizing" || progress.stage === "tunnel-synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
-    );
+    return yield* connectBeside(lease, plan.entry, plan.options, setup.record);
   });
   // Uninterruptible: an interrupt between taking the fiber and closing its
   // scope would leave a connected session that nothing owns.
@@ -1377,7 +1393,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const routeKind = yield* leaseRouteKind(lease);
     const probeWindow = (signal: ConnectedLeaseSignal) =>
-      lease.tunneled && (isResume(signal) || signal._tag === "RetryRequested" ||
+      lease.tunneled &&
+      (isResume(signal) ||
+        signal._tag === "RetryRequested" ||
         (signal._tag === "Wakeup" && signal.reason === "network-changed"))
         ? TUNNEL_DIAL_MS
         : probeTimeoutFor(signal, routeKind);
@@ -1493,8 +1511,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           replacementDue = undefined;
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
-          yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          replacementProgress = new EstablishmentProgress();
+          replacement = yield* connectReplacement(lease, replacementProgress).pipe(
+            Effect.forkIn(supervisorScope),
+          );
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
@@ -1606,8 +1626,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         );
       }
     }
-    const synchronizedRoutes =
-      adopting !== undefined ? replacementSynchronizedRoutes : yield* Ref.make(0);
+    const setupProgress =
+      adopting !== undefined ? replacementProgress : new EstablishmentProgress();
     const establishment = yield* Effect.raceAllFirst([
       Effect.exit(
         adopting !== undefined
@@ -1617,7 +1637,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               nextGeneration,
               lastFailure,
               pendingRetry,
-              synchronizedRoutes,
+              setupProgress,
             ),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
@@ -1635,29 +1655,36 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // each route that reaches synchronizing adds its own snapshot budget, so
       // a route that fails late does not eat the next route's time.
       Effect.gen(function* () {
-        const routes = ConnectionDriver.routesForDial(yield* Ref.get(currentEntry), driver.usesTunnel);
+        const routes = ConnectionDriver.routesForDial(
+          yield* Ref.get(currentEntry),
+          driver.usesTunnel,
+        );
         const tunnelOnly = routes.length === 1 && driver.usesTunnel?.(routes[0]!) === true;
         // The driver owns each handshake deadline. Leave room for the HTTP
         // credential check on a refused WebSocket upgrade.
         const setup = tunnelOnly
           ? Duration.toNanosUnsafe(Duration.millis(tunnelDialBudget(attempt) + TUNNEL_DIAL_MS))
-          : Duration.toNanosUnsafe(Duration.times(establishmentTimeout, Math.max(1, routes.length)));
+          : Duration.toNanosUnsafe(
+              Duration.times(establishmentTimeout, Math.max(1, routes.length)),
+            );
         // The desktop bounds SSH preparation, which may download a server
         // release, so for SSH-only entries the clock stops while preparing.
         const sshOnly = routes.every((route) => connectionRouteKind(route) === "ssh");
         const pausesWhilePreparing = sshOnly || tunnelOnly;
         const preparing = (expected: boolean) =>
           SubscriptionRef.changes(state).pipe(
-            Stream.filter((current) => (
-              (sshOnly && current.stage === "preparing") ||
-              (tunnelOnly && (current.stage === "tunnel" || current.stage === "tunnel-login"))
-            ) === expected),
+            Stream.filter(
+              (current) =>
+                ((sshOnly && current.stage === "preparing") ||
+                  (tunnelOnly &&
+                    (current.stage === "tunnel" || current.stage === "tunnel-login"))) === expected,
+            ),
             Stream.runHead,
           );
         let spent = 0n;
         while (true) {
           if (pausesWhilePreparing) yield* preparing(false);
-          const synchronized = BigInt(yield* Ref.get(synchronizedRoutes));
+          const synchronized = BigInt(setupProgress.synchronizedRoutes);
           const remaining =
             setup + synchronized * Duration.toNanosUnsafe(synchronizationTimeout) - spent;
           if (remaining <= 0n) {
@@ -1670,6 +1697,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
       }),
     ]);
+
+    // A stalled SSH setup can consume the whole budget on every retry. Give
+    // the other routes a turn, then restore saved order if they fail too.
+    const preparing = setupProgress.preparingTarget;
+    const stalledId =
+      establishment._tag === "TimedOut" && preparing?._tag === "SshConnectionTarget"
+        ? connectionRouteId(preparing)
+        : undefined;
+    if (stalledId !== undefined && !stalledSshRouteIds.has(stalledId)) {
+      stalledSshRouteIds.add(stalledId);
+    } else {
+      stalledSshRouteIds.clear();
+    }
 
     if (establishment._tag === "Interrupted") {
       return {
@@ -1863,6 +1903,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
+      stalledSshRouteIds.clear();
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;
@@ -1994,9 +2035,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       if (failedProbe) {
         resetRetryLadder();
-        yield* setState(connectingState(
-          yield* Ref.get(intent), generation, 1, latestFailure, outcome.lostTunnel ? "tunnel" : "preparing",
-        ));
+        yield* setState(
+          connectingState(
+            yield* Ref.get(intent),
+            generation,
+            1,
+            latestFailure,
+            outcome.lostTunnel ? "tunnel" : "preparing",
+          ),
+        );
         continue;
       }
 
@@ -2040,7 +2087,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         desired: failedIntent.desired,
         network: failedIntent.network,
         phase: "backoff",
-        stage: failedStage?.startsWith("tunnel") || failedStage?.startsWith("local") ? failedStage : null,
+        stage:
+          failedStage?.startsWith("tunnel") || failedStage?.startsWith("local")
+            ? failedStage
+            : null,
         attempt,
         generation,
         lastFailure: latestFailure,

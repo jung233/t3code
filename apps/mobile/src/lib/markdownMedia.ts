@@ -7,6 +7,7 @@ import {
   mediaMimeTypeFromExtension,
 } from "@t3tools/shared/mediaPreview";
 import { splitFilePathPosition, systemDocumentMimeType } from "@t3tools/shared/fileLinks";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import {
   mediaFileReference,
@@ -50,13 +51,18 @@ export function resolveMarkdownMediaPreview(
     const name = reference && mediaReferenceFileName(reference);
     const extension = name?.slice(name.lastIndexOf(".")).toLowerCase() ?? "";
     const documentType = name ? systemDocumentMimeType(name) : null;
+    const previewType =
+      documentType ??
+      ([".docm", ".xlsm", ".pptm"].includes(extension)
+        ? hostPreviewMimeTypeFromExtension(extension)
+        : null);
     const isFile = classified._tag === "WorkspaceFile" || /^\.[a-z0-9]+$/i.test(extension);
     if (
       name &&
       isFile &&
       mediaMimeTypeFromExtension(extension) === null &&
       (classified._tag !== "Direct" ||
-        documentType !== null ||
+        previewType !== null ||
         audioMimeTypeFromExtension(extension) !== null)
     ) {
       const audioMimeType = audioMimeTypeFromExtension(extension);
@@ -69,7 +75,7 @@ export function resolveMarkdownMediaPreview(
             : "document";
       const mimeType =
         audioMimeType ??
-        (kind === "file" ? "text/plain" : documentType) ??
+        (kind === "file" ? "text/plain" : previewType) ??
         "application/octet-stream";
       const common = {
         kind: kind === "pdf" ? ("pdf" as const) : ("document" as const),
