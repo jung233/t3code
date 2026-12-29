@@ -92,8 +92,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c
       - name: Build the emulator client
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          export PATH="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin:$PATH"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
+          export PATH="$vp_pnpm_bin:$PATH"
           cd apps/mobile
           pnpm exec expo prebuild --clean --platform android --no-install
           cd android
