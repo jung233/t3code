@@ -80,6 +80,8 @@ function sameConnection(
 ): boolean {
   return (
     left.phase === right.phase &&
+    left.tunnel === right.tunnel &&
+    left.awaitingApproval === right.awaitingApproval &&
     left.error === right.error &&
     left.traceId === right.traceId &&
     left.signInMissing === right.signInMissing
@@ -258,6 +260,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
 }
 
 export interface EnvironmentConnectionSummary {
+  readonly tunnel?: EnvironmentConnectionPresentation["tunnel"];
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly displayUrl: string;
@@ -289,6 +292,7 @@ export function projectEnvironmentConnectionSummary(
     isEnabled: environment.entry.enabled,
     isPinned: environment.entry.pinned === true,
     connectionState: environment.connection.phase,
+    ...(environment.connection.tunnel ? { tunnel: environment.connection.tunnel } : {}),
     connectionError: environment.connection.error,
     ...(environment.connection.i18nError === undefined
       ? {}
@@ -360,6 +364,7 @@ export function createEnvironmentSummaryAtoms(input: {
         previous.isEnabled === next.isEnabled &&
         previous.isPinned === next.isPinned &&
         previous.connectionState === next.connectionState &&
+        previous.tunnel === next.tunnel &&
         previous.connectionError === next.connectionError &&
         previous.connectionErrorTraceId === next.connectionErrorTraceId &&
         previous.awaitingApproval === next.awaitingApproval &&

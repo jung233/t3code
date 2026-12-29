@@ -1,3 +1,5 @@
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { SideThreadOpenTarget } from "@t3tools/contracts/settings";
 
@@ -92,4 +94,51 @@ export function resolveMobileSideThreadPresentation(input: {
   readonly inspectorAvailable: boolean;
 }): "inspector" | "full-screen" {
   return input.inspectorAvailable ? "inspector" : "full-screen";
+}
+
+export type MobileThreadAccessory = "side-chats" | "background" | "collapsed";
+
+/** A newly opened conversation shows its side chats. A manual collapse belongs to that conversation. */
+export function mobileThreadAccessory(
+  choice: MobileThreadAccessory | null,
+  canShowSideChats: boolean,
+  canShowBackground: boolean,
+): MobileThreadAccessory | null {
+  if (choice === "background" && canShowBackground) return "background";
+  if (!canShowSideChats) return null;
+  return choice === "collapsed" ? "collapsed" : "side-chats";
+}
+
+const pendingDrafts = new Set<string>();
+
+/** Keep the quote local to the new composer, including when the shell arrives after navigation. */
+export async function openMobileSideChatDraft(input: {
+  readonly source: ScopedThreadRef;
+  readonly citation: AssistantCitation;
+  readonly target: ScopedThreadRef;
+  readonly fork: (target: ScopedThreadRef) => Promise<boolean>;
+  readonly insert: (target: ScopedThreadRef, citation: AssistantCitation) => boolean;
+  readonly waitForShell: (target: ScopedThreadRef) => Promise<boolean>;
+  readonly stillOnSource: () => boolean;
+  readonly open: (target: ScopedThreadRef) => void;
+}) {
+  const { source, citation, target } = input;
+  const key = JSON.stringify([source.environmentId, source.threadId]);
+  if (
+    source.environmentId !== citation.environmentId ||
+    source.threadId !== citation.threadId ||
+    target.environmentId !== source.environmentId ||
+    target.threadId === source.threadId ||
+    pendingDrafts.has(key)
+  )
+    return;
+  pendingDrafts.add(key);
+  try {
+    if (!(await input.fork(target))) return;
+    if (!input.insert(target, citation)) return "quote-failed" as const;
+    if (!(await input.waitForShell(target))) return "delayed" as const;
+    if (input.stillOnSource()) input.open(target);
+  } finally {
+    pendingDrafts.delete(key);
+  }
 }

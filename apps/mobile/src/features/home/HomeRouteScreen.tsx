@@ -55,6 +55,7 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
+import { EnvironmentRouteStatusBadge } from "../connection/EnvironmentRouteStatusBadge";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 
 export function HomeRouteScreen() {
@@ -158,6 +159,16 @@ export function HomeRouteScreen() {
     setSelectedProjectKey,
   } = useHomeListOptions(availableEnvironmentIds);
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+  const routeEnvironment =
+    selectedEnvironmentId === null
+      ? (workspaceEnvironments.find(
+          (environment) => environment.isEnabled && environment.connectionState === "connected",
+        ) ??
+        workspaceEnvironments.find((environment) => environment.isEnabled) ??
+        workspaceEnvironments[0])
+      : workspaceEnvironments.find((environment) => environment.environmentId === selectedEnvironmentId);
+  const routeEnvironmentConnected =
+    routeEnvironment?.isEnabled === true && routeEnvironment.connectionState === "connected";
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -214,6 +225,14 @@ export function HomeRouteScreen() {
       <WorkspaceListHeader
         accessibilityLabel={gt`T3 Code, Threads`}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+        routeStatus={
+          <EnvironmentRouteStatusBadge
+            environmentId={routeEnvironment?.environmentId ?? null}
+            displayUrl={routeEnvironment?.displayUrl ?? null}
+            connected={routeEnvironmentConnected}
+            active={visible}
+          />
+        }
         search={{
           value: searchQuery,
           onChangeText: setSearchQuery,

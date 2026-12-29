@@ -717,11 +717,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const result = yield* validateWindowsPackagedPayload({
+        const payload = {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
           targetArch: "x64",
-        });
+        } as const;
+        const missing = yield* validateWindowsPackagedPayload({
+          ...payload,
+          expectMeshHost: true,
+        }).pipe(Effect.flip);
+        assert.instanceOf(missing, WindowsPackagedPayloadValidationError);
+        assert.deepStrictEqual(missing.missingFiles, ["mesh-host.exe"]);
+        yield* fs.writeFileString(
+          path.join(fixture.packagedAppDir, "resources", "mesh-host.exe"),
+          "host",
+        );
+        const result = yield* validateWindowsPackagedPayload({ ...payload, expectMeshHost: true });
 
         const secondAsarPath = path.join(path.dirname(fixture.generatedAsarPath), "second.asar");
         yield* packWindowsServerAsar({

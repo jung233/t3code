@@ -1,5 +1,5 @@
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareT3Versions } from "@t3tools/shared/t3Version";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -22,7 +22,7 @@ import * as DesktopState from "./DesktopState.ts";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import recoveryTemplate from "./startupRecovery.html?raw";
 
-const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";
+const RELEASES_URL = "https://github.com/jung233/t3code/releases";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -44,7 +44,7 @@ type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
 function isRecoveryUpdate(update: DesktopUpdateState, version: string) {
   return (
     version !== update.notAppliedVersion &&
-    compareSemverVersions(version, update.currentVersion) > 0
+    compareT3Versions(version, update.currentVersion) > 0
   );
 }
 

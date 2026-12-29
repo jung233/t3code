@@ -11,6 +11,9 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
+import { inputLoopAvailable, type InputLoopSource } from "@t3tools/client-runtime/input-loop";
+import { useComposerInputLoop } from "./useComposerInputLoop";
+import { InputLoopBanner, InputLoopButton } from "./InputLoopControls";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -41,7 +44,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { AppState, Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -112,6 +115,9 @@ import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerContextMeter, ComposerReplySpeed } from "./ComposerUsage";
+import { selectComposerContext } from "@t3tools/client-runtime/state/composer-usage";
+import { useThreadStructureValue } from "../../state/use-thread-detail";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -173,8 +179,7 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
-  /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
-  readonly promptSuggestion?: string | null;
+  readonly inputLoopSource?: InputLoopSource | null;
   readonly contentMaxWidth?: number;
   readonly draftControls?: ReactNode;
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
@@ -339,6 +344,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const usageRef =
+    props.isDraft || props.hidden
+      ? null
+      : {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        };
+  const contextMeter = useThreadStructureValue(usageRef, selectComposerContext);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
@@ -651,7 +664,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+    draftMessage.length === 0 ? (props.inputLoopSource?.suggestion?.text ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
@@ -721,6 +734,59 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     sendBlockedReason === null &&
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
+  const loopSource = props.inputLoopSource;
+  const showInputLoop =
+    !!loopSource &&
+    inputLoopAvailable(props.selectedThread.latestRun) &&
+    !props.hidden &&
+    queuedEdit === null &&
+    !props.isDraft;
+  const loopBlocked =
+    !showInputLoop ||
+    loopSource.blocked ||
+    !canSendAfterDictation ||
+    isEditorLocked ||
+    isSubmissionLocked ||
+    operateDenied ||
+    !props.canOperateThread ||
+    props.connectionState !== "connected" ||
+    props.queueCount > 0 ||
+    props.redirectsApproval ||
+    hasEditingAttachments ||
+    draftContext !== undefined ||
+    props.onResumeQueue !== null ||
+    (props.compactBeforeSend != null && !props.compactBeforeSend.keepFullHistory);
+  const loopDisabled = loopBlocked || draftMessage.length > 0;
+  const inputLoop = useComposerInputLoop(
+    showInputLoop
+      ? {
+          ...loopSource,
+          scope: JSON.stringify([
+            composerOwnerKey,
+            composerDraftKey,
+            currentModelSelection,
+            props.selectedThread.runtimeMode,
+          ]),
+          blocked: loopBlocked,
+          latestRun: props.selectedThread.latestRun,
+          readDraft: () => {
+            const draft = getComposerDraftSnapshot(composerDraftKey);
+            return ownsActiveDraft() &&
+              !inFlightThreadIdsRef.current.has(composerOwnerKey) &&
+              !nativePasteSubmit.isPending() &&
+              !appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey] &&
+              draft.context === undefined &&
+              draft.attachments.length === 0
+              ? draft.text
+              : null;
+          },
+          writeDraft: props.onChangeDraftMessage,
+          flushInput: async () => Boolean(await inputRef.current?.flushPendingInput()),
+        }
+      : null,
+    navigation,
+    AppState,
+  );
   const canTapSend = isRecordingDictation
     ? canSendAfterDictation && pendingNativeImageCount === 0 && !voiceInput.sendPending
     : canSend;
@@ -770,6 +836,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onEditorFocusChange?.(false);
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+    if (inputLoop.getSnapshot().phase === "sending") return;
+    inputLoop.stop();
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
@@ -1084,6 +1152,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {usageRef && !showsCommandMenu && !showDictationLevel ? (
+          <ComposerReplySpeed threadRef={usageRef} />
+        ) : null}
+        {showInputLoop ? <InputLoopBanner loop={inputLoop} disabled={loopDisabled} /> : null}
         <ComposerSurface
           animateLayout={false}
           style={{
@@ -1150,6 +1222,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {
                     minWidth:
                       compactEditor.isExpanded ||
+                      contextMeter !== null ||
                       stripAttachments.length > 0 ||
                       compactControl !== null
                         ? 0
@@ -1198,6 +1271,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     perfProbe?.key();
                     // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
                     if (composerLocked || !ownsActiveDraft()) return;
+                    if (text !== getComposerDraftSnapshot(composerDraftKey).text) inputLoop.stop();
                     // Mobile has no Tab key; a leading space has no other use in an empty draft.
                     if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
                       const end = offeredPromptSuggestion.length;
@@ -1350,6 +1424,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {showInputLoop ? (
+                    <InputLoopButton loop={inputLoop} disabled={loopDisabled} />
+                  ) : null}
+                  {contextMeter ? (
+                    <ComposerContextMeter meter={contextMeter} theme={materialTheme} />
+                  ) : null}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton

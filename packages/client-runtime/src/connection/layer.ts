@@ -11,6 +11,7 @@ import { RelayConnectionTarget } from "./model.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { RouteTunnel, type TunnelProbe } from "./tunnel.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
 import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
@@ -183,6 +184,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    readonly tunnelProbe?: TunnelProbe;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -192,6 +194,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
         ConnectionResolver.layer,
         RpcSession.layer(options),
         Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+        options.tunnelProbe ? Layer.succeed(RouteTunnel, options.tunnelProbe) : Layer.empty,
       ),
     ),
   );

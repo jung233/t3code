@@ -1,4 +1,4 @@
-import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { makeAssistantStreamingFilter, makeReplyProgress } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -1598,6 +1598,11 @@ export const layer: Layer.Layer<
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
+        const replyProgress = makeReplyProgress(
+          input.attempt,
+          (sample) => viewers.publishReply(input.run.threadId, sample),
+          (id) => viewers.finishReply(input.run.threadId, id),
+        );
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
@@ -2270,6 +2275,9 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(event.type === "turn.terminal"
+              ? { replyTiming: replyProgress.snapshot(event.providerTurnId) }
+              : {}),
             ...(observedAt === null ? {} : { observedAt }),
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate
@@ -2423,7 +2431,7 @@ export const layer: Layer.Layer<
           yield* scheduleIdleFlush;
         });
         const ingestEvent = Effect.fnUntraced(function* ({
-          event,
+          event: incoming,
           accepted,
         }: {
           event: ProviderAdapter.ProviderAdapterEvent;
@@ -2431,6 +2439,7 @@ export const layer: Layer.Layer<
         }) {
           if (!accepted) return;
           const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const event = replyProgress.sample(incoming, now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             const endedTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2657,6 +2666,7 @@ export const layer: Layer.Layer<
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),
+            Effect.ensuring(Effect.sync(replyProgress.close)),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {

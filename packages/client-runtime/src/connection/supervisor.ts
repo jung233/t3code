@@ -25,6 +25,7 @@ import { isUsedInBackground, onBackgroundUseChange } from "./backgroundUse.ts";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { TUNNEL_DIAL_MS, tunnelDialBudget, tunnelRetryDelay } from "./tunnel.ts";
 import {
   type ConnectionAttemptError,
   type ConnectionTarget,
@@ -197,6 +198,7 @@ type AttemptOutcome =
   | {
       readonly _tag: "Failure";
       readonly established: boolean;
+      readonly lostTunnel?: boolean;
       readonly stable: boolean;
       readonly failure: TracedAttemptFailure;
     };
@@ -215,6 +217,9 @@ type Replacement = Fiber.Fiber<
   TracedAttemptFailure
 >;
 
+const isSynchronizing = (stage: ConnectionDriver.ConnectionDriverProgress["stage"]) =>
+  stage === "synchronizing" || stage === "tunnel-synchronizing" || stage === "local-synchronizing";
+
 class EstablishmentProgress {
   synchronizedRoutes = 0;
   preparingTarget: ConnectionTarget | undefined;
@@ -222,7 +227,7 @@ class EstablishmentProgress {
   readonly record = (progress: ConnectionDriver.ConnectionDriverProgress) =>
     Effect.sync(() => {
       this.preparingTarget = progress.stage === "preparing" ? progress.target : undefined;
-      if (progress.stage === "synchronizing") this.synchronizedRoutes += 1;
+      if (isSynchronizing(progress.stage)) this.synchronizedRoutes += 1;
     });
 }
 
@@ -912,9 +917,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* setLease(prepared, Option.some(progress.prepared));
       yield* setLease(
         openingSession,
-        progress.stage === "synchronizing"
-          ? Option.fromUndefinedOr(progress.session)
-          : Option.none(),
+        isSynchronizing(progress.stage) ? Option.fromUndefinedOr(progress.session) : Option.none(),
       );
     } else {
       yield* setLease(openingSession, Option.none());
@@ -941,6 +944,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           .pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
       {
         ...plan.options,
+        attempt,
         stalledSshRouteIds,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
@@ -1213,6 +1217,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
+            const stage = (yield* SubscriptionRef.get(state)).stage;
+            if (stage === "tunnel" || stage === "tunnel-login") return true;
             wokeDuringSetup = true;
           }
           if (next.reason === "credentials-changed" && usesRelay) {
@@ -1386,6 +1392,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
+    const probeWindow = (signal: ConnectedLeaseSignal) =>
+      lease.tunneled &&
+      (isResume(signal) ||
+        signal._tag === "RetryRequested" ||
+        (signal._tag === "Wakeup" && signal.reason === "network-changed"))
+        ? TUNNEL_DIAL_MS
+        : probeTimeoutFor(signal, routeKind);
     // Skip idle ticks. Keep the same sampling times so a request must still
     // span two checks without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
@@ -1417,7 +1430,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ) {
         yield* requestBetterRouteCheck(lease);
       }
-      const probeTimeout = probeTimeoutFor(next, routeKind);
+      const probeTimeout = probeWindow(next);
       if (probeTimeout === undefined) {
         continue;
       }
@@ -1452,6 +1465,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
+        // On private routes a missed resume probe goes through the visible Ping
+        // and handshake stages, with one owner for the socket and retry clock.
+        if (lease.tunneled) return;
         if (replacement !== undefined || replacementDue !== undefined) return;
         if (!isResume(signal)) return;
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
@@ -1514,7 +1530,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
           yield* cancelLosingReplacement;
           // A frame shows the socket still works, so its probe gets the usual resume time.
-          if (longResume) {
+          if (longResume || lease.tunneled) {
             const aliveDeadline =
               longResumeStartedAt + Duration.toNanosUnsafe(QUICK_CONNECTION_PROBE_TIMEOUT);
             if (aliveDeadline > deadline) deadline = aliveDeadline;
@@ -1563,7 +1579,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return endDuringProbe === "reset";
         }
         resuming ||= isResume(probeEvent.signal);
-        const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
+        const signalTimeout = probeWindow(probeEvent.signal);
         if (signalTimeout !== undefined) {
           // A retry or network signal wants a definite answer, even when its
           // own deadline lands after the foreground one.
@@ -1639,14 +1655,30 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // each route that reaches synchronizing adds its own snapshot budget, so
       // a route that fails late does not eat the next route's time.
       Effect.gen(function* () {
-        const routes = connectionRoutes(yield* Ref.get(currentEntry));
-        const setup = Duration.toNanosUnsafe(Duration.times(establishmentTimeout, routes.length));
+        const routes = ConnectionDriver.routesForDial(
+          yield* Ref.get(currentEntry),
+          driver.usesTunnel,
+        );
+        const tunnelOnly = routes.length === 1 && driver.usesTunnel?.(routes[0]!) === true;
+        // The driver owns each handshake deadline. Leave room for the HTTP
+        // credential check on a refused WebSocket upgrade.
+        const setup = tunnelOnly
+          ? Duration.toNanosUnsafe(Duration.millis(tunnelDialBudget(attempt) + TUNNEL_DIAL_MS))
+          : Duration.toNanosUnsafe(
+              Duration.times(establishmentTimeout, Math.max(1, routes.length)),
+            );
         // The desktop bounds SSH preparation, which may download a server
         // release, so for SSH-only entries the clock stops while preparing.
-        const pausesWhilePreparing = routes.every((route) => connectionRouteKind(route) === "ssh");
+        const sshOnly = routes.every((route) => connectionRouteKind(route) === "ssh");
+        const pausesWhilePreparing = sshOnly || tunnelOnly;
         const preparing = (expected: boolean) =>
           SubscriptionRef.changes(state).pipe(
-            Stream.filter((current) => (current.stage === "preparing") === expected),
+            Stream.filter(
+              (current) =>
+                ((sshOnly && current.stage === "preparing") ||
+                  (tunnelOnly &&
+                    (current.stage === "tunnel" || current.stage === "tunnel-login"))) === expected,
+            ),
             Stream.runHead,
           );
         let spent = 0n;
@@ -1827,7 +1859,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       }),
     );
-    return outcome;
+    return { ...outcome, lostTunnel: active.lease.tunneled === true };
   }, Effect.ensuring(keepOrClearLease));
 
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
@@ -2003,7 +2035,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       if (failedProbe) {
         resetRetryLadder();
-        yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
+        yield* setState(
+          connectingState(
+            yield* Ref.get(intent),
+            generation,
+            1,
+            latestFailure,
+            outcome.lostTunnel ? "tunnel" : "preparing",
+          ),
+        );
         continue;
       }
 
@@ -2024,7 +2064,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         backoffFailures > 1 &&
         error.httpStatus === undefined &&
         (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
-      const delayMs = awaitingApproval
+      const normalDelay = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
           ? Math.round(SESSION_LOSS_RETRY_DELAY_MS * (0.5 + (yield* Random.next) / 2))
@@ -2034,6 +2074,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
             : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+      const failedStage = outcome.lostTunnel ? "tunnel" : (yield* SubscriptionRef.get(state)).stage;
+      const delayMs = tunnelRetryDelay(failedStage, error, backoffFailures, normalDelay);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -2045,7 +2087,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         desired: failedIntent.desired,
         network: failedIntent.network,
         phase: "backoff",
-        stage: null,
+        stage:
+          failedStage?.startsWith("tunnel") || failedStage?.startsWith("local")
+            ? failedStage
+            : null,
         attempt,
         generation,
         lastFailure: latestFailure,

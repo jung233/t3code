@@ -93,6 +93,30 @@ function terminalReports(reports: DesktopUpdateStatusReport[]): DesktopUpdateSta
 }
 
 describe("DesktopRemoteUpdates", () => {
+  it.effect("saves the track when the requested official build matches this Raymond host", () => {
+    const nightly = "0.1.17-nightly.20261218.6418";
+    const harness = makeHarness({
+      appVersion: `${nightly}-raymond-branch-0.2`,
+      savedChannel: "latest",
+    });
+    return runRemoteUpdatesTest(harness, ({ requests, reports }) =>
+      Effect.gen(function* () {
+        yield* Queue.offer(requests, {
+          ...request("req-mixed-track"),
+          channel: "nightly",
+          targetVersion: nightly,
+        });
+        yield* settle;
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["up-to-date"],
+        );
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    );
+  });
+
   it.effect("drives check, download, and install with no local confirmation", () => {
     const harness = makeHarness();
 

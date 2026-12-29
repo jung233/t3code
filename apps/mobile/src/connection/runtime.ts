@@ -17,6 +17,7 @@ import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
+import { probeMeshTunnel } from "./mesh-tunnel";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -59,6 +60,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      tunnelProbe: probeMeshTunnel,
       ...serverConfigOptions,
       // Halves idle pings.
       pingInterval: "10 seconds",

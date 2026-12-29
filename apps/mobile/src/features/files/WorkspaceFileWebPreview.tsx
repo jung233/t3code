@@ -7,7 +7,7 @@ import { File } from "expo-file-system";
 import { T, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Platform, View } from "react-native";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -22,6 +22,12 @@ import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
+import {
+  CHECK_DOCUMENT,
+  DOCUMENT_ERROR,
+  isSignedHtmlDocument,
+  sameDocument,
+} from "../threads/useHtmlRenderLoad";
 
 interface LoadHandlers {
   readonly onLoad?: (() => void) | undefined;
@@ -74,14 +80,19 @@ function DocumentWebPreview(
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
+  const checkDocument = Platform.OS === "android" && isSignedHtmlDocument(props.uri);
+  const navigation = useRef(props.uri);
   // Android ends a load that failed as well.
   const failed = useRef(false);
-  const handleLoadError = (url: string, description?: string) => {
+  const handleLoadError = (url: string) => {
+    if (failed.current) return;
+    const target = !url || url.startsWith("chrome-error:") ? navigation.current : url;
+    const entry = sameDocument(target, props.uri);
+    if (!entry && !sameDocument(target, navigation.current)) return;
     failed.current = true;
     setLoadProgress(0);
-    setLoadError(description || gt`The file could not be rendered.`);
-    // A page linked from the file can fail too, and must not reload the file.
-    if (!url || url.split("#", 1)[0] === props.uri.split("#", 1)[0]) props.onLoadError?.();
+    setLoadError(gt`The file could not be rendered.`);
+    if (entry) props.onLoadError?.();
   };
   const cutLoad = useCutWebViewLoad(handleLoadError);
 
@@ -118,7 +129,7 @@ function DocumentWebPreview(
         className="flex-1"
         style={linkedPdf ? { display: "none" } : { paddingBottom: bottomInset }}
       >
-        <WebView
+        <WebView<object>
           source={
             props.html == null ? { uri: props.uri } : { html: props.html, baseUrl: props.uri }
           }
@@ -146,7 +157,13 @@ function DocumentWebPreview(
             cutLoad.handleLoadProgress(event);
             setLoadProgress(event.nativeEvent.progress);
           }}
-          onLoadStart={() => {
+          onLoadStart={(event) => {
+            const url = event.nativeEvent.url;
+            if (url.startsWith("chrome-error:")) {
+              handleLoadError(navigation.current);
+              return;
+            }
+            navigation.current = url || props.uri;
             cutLoad.handleLoadStart();
             failed.current = false;
             setLoadProgress(0.05);
@@ -159,8 +176,21 @@ function DocumentWebPreview(
             cutLoad.handleLoadEnd();
             setLoadProgress(0);
           }}
-          onError={(event) => handleLoadError(event.nativeEvent.url, event.nativeEvent.description)}
+          onError={(event) => handleLoadError(event.nativeEvent.url)}
           onHttpError={(event) => handleLoadError(event.nativeEvent.url)}
+          onRenderProcessGone={() => handleLoadError(navigation.current)}
+          onContentProcessDidTerminate={() => handleLoadError(navigation.current)}
+          {...(checkDocument
+            ? {
+                injectedJavaScript: CHECK_DOCUMENT,
+                onMessage: (event: WebViewMessageEvent) => {
+                  if (event.nativeEvent.data === DOCUMENT_ERROR) {
+                    handleLoadError(event.nativeEvent.url);
+                  }
+                },
+              }
+            : {})}
+          renderError={() => <View />}
           renderLoading={() => (
             <View className="absolute inset-0 items-center justify-center bg-card">
               <AppActivityIndicator />

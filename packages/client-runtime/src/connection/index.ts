@@ -9,6 +9,8 @@ export * from "./pullRequestRoutingPermissions.ts";
 export * from "./hostFreeze.ts";
 export * as Connection from "./layer.ts";
 export * from "./model.ts";
+export { isTunnelReachable } from "./tunnel.ts";
+export type { TunnelProbe, TunnelRouteKind, TunnelStatus } from "./tunnel.ts";
 export * as ConnectionOnboarding from "./onboarding.ts";
 export * from "./presentation.ts";
 export * as ProfileStore from "./profileStore.ts";

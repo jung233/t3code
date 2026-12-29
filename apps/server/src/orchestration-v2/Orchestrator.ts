@@ -9264,6 +9264,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
+      command.expectedLatestRunId,
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
@@ -9287,6 +9288,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             omitOlderCompletedRuns: "dispatch",
           },
     );
+    // Recheck under the thread lock: another client may have acted during the countdown.
+    if (command.expectedLatestRunId !== undefined) {
+      const latest = latestExecutedRun(projection.runs);
+      if (
+        command.dispatchMode.type !== "start_immediately" ||
+        latest?.id !== command.expectedLatestRunId ||
+        latest.status !== "completed" ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+        projection.runtimeRequests.some((request) => request.status === "pending")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The conversation changed while the follow-up was pending.",
+        });
+      }
+    }
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??
