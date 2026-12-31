@@ -57,6 +57,11 @@ function fixture(
   const events: string[] = [];
   const stages: string[] = [];
   const driver = Driver.make.pipe(
+    Effect.provideService(Connectivity, {
+      status: Effect.succeed("online" as const),
+      changes: Stream.never,
+    }),
+    Effect.provideService(ConnectionWakeups, { changes: Stream.never }),
     Effect.provideService(RouteTunnel, (url) =>
       url === httpBaseUrl
         ? Effect.sync(() => {
@@ -89,7 +94,7 @@ function fixture(
           return {
             client: {} as RpcSession["client"],
             subscribeServerConfig: () => Stream.never,
-            opened: options.opened?.() ?? Effect.void,
+            socketOpened: options.opened?.() ?? Effect.void,
             ready: options.ready ?? Effect.void,
             closed: Effect.never,
             probe: Effect.never,

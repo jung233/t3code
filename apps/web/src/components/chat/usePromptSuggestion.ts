@@ -39,8 +39,8 @@ export function usePromptSuggestion(
   thread: Thread | undefined,
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): {
-  readonly suggestion: string | null;
-  readonly offer: OrchestrationV2PromptSuggestion;
+  readonly suggestion: OrchestrationV2PromptSuggestion | null;
+  readonly offer: OrchestrationV2PromptSuggestion | null;
   readonly enabled: boolean;
   readonly dismiss: () => void;
 } {
@@ -62,7 +62,7 @@ export function usePromptSuggestion(
   return {
     enabled: enabled && error === null,
     offer,
-    suggestion: offer?.text ?? null,
+    suggestion: offer,
     dismiss: () => {
       if (offered === null) return;
       dismissedKeys = new Set(dismissedKeys).add(dismissKey(environmentId, offered.runId));

@@ -2,12 +2,15 @@ import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -27,6 +30,7 @@ import {
   RouteTunnel,
   TUNNEL_DIAL_MS,
   tunnelDialBudget,
+  type TunnelRouteKind,
   type TunnelStage,
   withinTunnelDial,
 } from "./tunnel.ts";
@@ -45,6 +49,8 @@ import {
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+import * as Connectivity from "./connectivity.ts";
+import * as ConnectionWakeups from "./wakeups.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export type ConnectionDriverProgress =
@@ -96,6 +102,11 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // farther direct route has answered, a LAN still silent gets only this long,
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
+
+const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
+// How long a socket with headers has to open, and then to become ready, before a socket with a
+// ticket opens beside it. This is the most that a host which cannot handle one adds to a connect.
+const HEADER_SOCKET_PATIENCE = "1 second";
 
 export interface ConnectionConnectOptions {
   readonly attempt?: number;
@@ -415,6 +426,42 @@ export const make = Effect.gen(function* () {
     const url = routeHttpBaseUrl(route);
     return url !== null && probeTunnel(url) !== undefined;
   };
+  const connectivity = yield* Connectivity.Connectivity;
+  const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
+
+  // One subscription for as long as the driver lives: a new one first has to learn which network
+  // the device is on, and misses a change until then.
+  let networkChange = yield* Deferred.make<void>();
+  const leaveNetwork = () => {
+    const changed = networkChange;
+    networkChange = Deferred.makeUnsafe();
+    return Deferred.succeed(changed, undefined);
+  };
+  yield* wakeups.pipe(
+    Stream.filter((wakeup) => wakeup === "network-changed"),
+    Stream.runForEach(leaveNetwork),
+    Effect.forkScoped,
+  );
+  // Some connects go on while the device is offline, and it can come back on another network.
+  yield* connectivity.changes.pipe(
+    Stream.filter((status) => status === "offline"),
+    Stream.runForEach(leaveNetwork),
+    Effect.forkScoped,
+  );
+
+  const appClosed =
+    appState === undefined
+      ? Effect.never
+      : Effect.callback<void>((resume) => {
+          const check = (current: string | null | undefined) => {
+            if (current !== "background") return;
+            stop();
+            resume(Effect.void);
+          };
+          const stop = appState.onChange(check);
+          check(appState.current());
+          return Effect.sync(stop);
+        });
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -482,6 +529,20 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  // Addresses where a DPoP upgrade with headers did not connect, such as behind a proxy that drops
+  // them. Later connects use a ticket at once. The reason can pass, so each address expires.
+  const ticketAddresses = new Map<string, bigint>();
+  const needsTicket = Effect.fnUntraced(function* (address: string) {
+    const since = ticketAddresses.get(address);
+    if (since === undefined) return false;
+    if ((yield* Clock.monotonicTimeNanos) - since < TICKET_ADDRESS_TTL_NANOS) return true;
+    ticketAddresses.delete(address);
+    return false;
+  });
+
+  const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
+    httpAuthorization?._tag === "Dpop" ? httpAuthorization.accessToken : undefined;
+
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
     bearerToken: string,
@@ -515,6 +576,157 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  type ReportProgress = (progress: ConnectionDriverProgress) => Effect.Effect<void>;
+
+  const open = Effect.fnUntraced(function* (
+    reportProgress: ReportProgress,
+    prepared: PreparedConnection,
+    mesh?: { route: TunnelRouteKind; remainingMs: number },
+  ) {
+    const directBearerToken =
+      prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
+        ? prepared.httpAuthorization.token
+        : undefined;
+    const session = yield* Effect.gen(function* () {
+      const stage = mesh
+        ? mesh.route === "local"
+          ? "local-opening"
+          : "tunnel-opening"
+        : "opening";
+      yield* reportProgress({ stage, prepared });
+      const connect = sessions.connect(prepared);
+      const opened = yield* mesh
+        ? withinTunnelDial(
+            connect.pipe(Effect.tap((session) => session.socketOpened)),
+            mesh.remainingMs,
+          )
+        : connect;
+      yield* reportProgress({
+        stage: mesh
+          ? mesh.route === "local"
+            ? "local-synchronizing"
+            : "tunnel-synchronizing"
+          : "synchronizing",
+        prepared,
+        session: opened,
+      });
+      yield* opened.ready;
+      return opened;
+    }).pipe(
+      Effect.catchIf(
+        (error) =>
+          directBearerToken !== undefined &&
+          error._tag === "ConnectionTransientError" &&
+          error.reason === "transport",
+        (transportError) =>
+          probeDirectBearerHandshakeFailure(
+            prepared,
+            directBearerToken!,
+            transportError,
+            mesh ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS,
+          ),
+      ),
+    );
+    return { prepared, session } satisfies RouteConnection;
+  });
+
+  // No request has shown that the host accepts a DPoP credential before an upgrade carries it, and
+  // a refused upgrade does not say why. So the ticket path runs as it does without headers, and
+  // only its socket waits, until the one with headers has failed or is slow.
+  const openWithHeadersOrTicket = Effect.fnUntraced(function* (
+    reportProgress: ReportProgress,
+    address: string,
+    network: Deferred.Deferred<void>,
+    { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
+  ) {
+    const scope = yield* Scope.Scope;
+    const headerScope = yield* Scope.fork(scope);
+    const ticketScope = yield* Scope.fork(scope);
+    let first: RouteConnection | undefined;
+    let ticketOpens = false;
+    // First, so that it signs and leaves at the moment it would without headers. "synchronizing"
+    // gives the attempt more time, once per route. It is reported when the ticket is there, as
+    // without headers, and not again for the socket that uses it.
+    const ticket = yield* withTicket.pipe(
+      Effect.tap((prepared) =>
+        reportProgress({
+          stage: "synchronizing",
+          prepared,
+          ...(first === undefined ? {} : { session: first.session }),
+        }),
+      ),
+      Effect.forkIn(ticketScope, { startImmediately: true }),
+    );
+    const socketScope = yield* Scope.fork(headerScope);
+    const headerSocket = yield* Effect.gen(function* () {
+      const prepared = yield* withHeaders;
+      // Signing took longer than this socket may be late.
+      if (ticketOpens) return Option.none();
+      const session = yield* sessions.connect(prepared).pipe(Scope.provide(socketScope));
+      first = { prepared, session };
+      yield* reportProgress({ stage: "opening", prepared, session });
+      yield* session.socketOpened;
+      return Option.some(first);
+    }).pipe(
+      // The address may be another machine's now, so a token that has not arrived stays here. The
+      // ticket path sends none after its request.
+      Effect.raceFirst(
+        Deferred.await(network).pipe(
+          Effect.andThen(Scope.close(socketScope, Exit.void)),
+          Effect.as(Option.none()),
+        ),
+      ),
+      Effect.flatMap(Effect.fromOption),
+      Effect.forkIn(headerScope, { startImmediately: true }),
+    );
+
+    const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
+    const failedOrSlow = Fiber.join(headerSocket).pipe(
+      inTime,
+      Effect.flatMap((opened) =>
+        Option.isNone(opened) ? Effect.succeedNone : opened.value.session.ready.pipe(inTime),
+      ),
+      Effect.catch(() => Effect.succeedNone),
+      Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
+      Effect.map((now) => {
+        // Leaving the network says nothing about the headers.
+        if (!Deferred.isDoneUnsafe(network)) ticketAddresses.set(address, now);
+      }),
+      // A closed Android app has no timers, so there the socket with the ticket does not wait.
+      Effect.raceFirst(appClosed),
+    );
+    const ticketSocket = Effect.gen(function* () {
+      const [prepared] = yield* Effect.all([Fiber.join(ticket), failedOrSlow], {
+        concurrency: "unbounded",
+      });
+      // A token that had to be replaced was the reason, not the headers.
+      if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
+        ticketAddresses.delete(address);
+      }
+      ticketOpens = true;
+      const session = yield* sessions.connect(prepared);
+      yield* reportProgress({ stage: "opening", prepared, session });
+      yield* session.socketOpened;
+      return { prepared, session } satisfies RouteConnection;
+    });
+
+    const { opened, loser } = yield* Effect.raceFirst(
+      ticketSocket.pipe(
+        Scope.provide(ticketScope),
+        Effect.map((opened) => ({ opened, loser: headerScope })),
+      ),
+      Fiber.join(headerSocket).pipe(
+        Effect.tap(({ session }) => session.ready),
+        Effect.map((opened) => ({ opened, loser: ticketScope })),
+        Effect.catch(() => Effect.never),
+      ),
+    );
+    yield* Scope.close(loser, Exit.void);
+    if (loser === ticketScope) ticketAddresses.delete(address);
+    yield* opened.session.ready;
+    return opened;
+  });
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -541,74 +753,42 @@ export const make = Effect.gen(function* () {
       routes,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        const url = routeHttpBaseUrl(route);
-        const probe = url === null ? undefined : probeTunnel(url);
-        const tunnelRoute =
-          probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute));
-        const tunneled = tunnelRoute !== false;
+        const address = routeHttpBaseUrl(route);
+        const probe = address === null ? undefined : probeTunnel(address);
+        const tunneled =
+          probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute)) !== false;
         if (!tunneled) yield* reportProgress({ stage: "preparing", target: route.target });
-        // Count only T3 work. A network change can make the second Ping wait
-        // for a new path, which has its own discovery and cancellation policy.
-        const started = tunneled ? yield* Clock.monotonicTimeNanos : 0n;
+        // A renewed credential is valid for the network where the host was checked.
+        const network = networkChange;
         const prepare = resolver.prepare(routeEntry(entry, route));
-        // Release the failed target before the next route's check. Private routes keep their retry stage.
-        const prepared = yield* tunneled
-          ? withinTunnelDial(prepare, dialBudget)
+        const started = tunneled ? yield* Clock.monotonicTimeNanos : 0n;
+        const socket = yield* tunneled
+          ? withinTunnelDial(
+              prepare.pipe(Effect.flatMap(ConnectionResolver.withTicket)),
+              dialBudget,
+            )
           : prepare.pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
-        const remaining = tunneled
+        // The native recheck has its own discovery deadline. Only auth and the upgrade share the dial budget.
+        const remainingMs = tunneled
           ? dialBudget - Number(((yield* Clock.monotonicTimeNanos) - started) / 1_000_000n)
           : dialBudget;
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
-        const session = yield* Effect.gen(function* () {
-          // Authentication can span a network change. A fresh native result shares a recent ping.
-          const readyRoute =
-            tunneled &&
-            probe !== undefined &&
-            (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
-          const ready = readyRoute !== false;
-          const openingStage: ConnectionAttemptStage = ready
-            ? readyRoute === "local"
-              ? "local-opening"
-              : "tunnel-opening"
-            : "opening";
-          yield* reportProgress({ stage: openingStage, prepared });
-          const connect = sessions.connect(prepared);
-          const opened = yield* ready
-            ? withinTunnelDial(
-                connect.pipe(Effect.tap((socket) => socket.opened ?? Effect.void)),
-                remaining,
-              )
-            : connect;
-          const synchronizingStage: ConnectionAttemptStage = ready
-            ? readyRoute === "local"
-              ? "local-synchronizing"
-              : "tunnel-synchronizing"
-            : "synchronizing";
-          yield* reportProgress({
-            stage: synchronizingStage,
-            prepared,
-            session: opened,
-          });
-          yield* opened.ready;
-          return opened;
-        }).pipe(
-          Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(
-                prepared,
-                directBearerToken!,
-                transportError,
-                tunneled ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS,
-              ),
-          ),
-        );
+        const readyRoute =
+          tunneled &&
+          probe !== undefined &&
+          (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
+        const { prepared, session } =
+          "withHeaders" in socket &&
+          address !== null &&
+          !(yield* needsTicket(address)) &&
+          !Deferred.isDoneUnsafe(network) &&
+          // There the socket with the ticket does not wait, so this one would be wasted.
+          appState?.current() !== "background"
+            ? yield* openWithHeadersOrTicket(reportProgress, address, network, socket)
+            : yield* open(
+                reportProgress,
+                yield* ConnectionResolver.withTicket(socket),
+                readyRoute ? { route: readyRoute, remainingMs } : undefined,
+              );
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
@@ -645,7 +825,9 @@ export const make = Effect.gen(function* () {
         borrowsTunnelCredential(entry, route, usesTunnel)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      resolver
+        .prepare(routeEntry(entry, route))
+        .pipe(Effect.flatMap(ConnectionResolver.withTicket)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost, usesTunnel });

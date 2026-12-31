@@ -53,7 +53,7 @@ export function resolveMarkdownMediaPreview(
     const documentType = name ? systemDocumentMimeType(name) : null;
     const previewType =
       documentType ??
-      ([".docm", ".xlsm", ".pptm"].includes(extension)
+      ([".docm", ".xlsm", ".pptm", ".dotx", ".xltx", ".potx"].includes(extension)
         ? hostPreviewMimeTypeFromExtension(extension)
         : null);
     const isFile = classified._tag === "WorkspaceFile" || /^\.[a-z0-9]+$/i.test(extension);
