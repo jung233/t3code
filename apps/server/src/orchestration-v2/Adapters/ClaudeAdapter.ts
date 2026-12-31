@@ -8,7 +8,10 @@ import {
   toolOutputImages,
   SEND_TO_USER_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  type ProviderTextDeltaUpdate,
+} from "./ProviderTextDeltaCoalescer.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
@@ -8714,12 +8717,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const emitContextUsage = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           usage: ClaudeMessageUsage | number,
-          requestStarted = false,
+          phase?: "start" | "end",
         ) {
           const now = yield* DateTime.now;
           // Only message_start marks the request start; an assistant snapshot
           // arrives after generation, so it leaves the cache expiry unknown.
-          if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
+          if (phase === "start" && context.streamUsage !== null)
+            context.streamUsage.requestedAt = now;
           const modelWindow = claudeContextWindow(
             context.input.modelSelection,
             context.modelCatalog,
@@ -8796,6 +8800,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             type: "provider_turn.updated",
             driver: CLAUDE_PROVIDER,
             threadId: context.input.threadId,
+            ...(phase === "end" && "outputTokens" in tokenUsage && tokenUsage.outputTokens > 0
+              ? { responseUsage: { outputTokens: tokenUsage.outputTokens } }
+              : {}),
             // A worktree handoff settles this snapshot, so it carries the message cursor.
             providerTurn: {
               ...providerTurnPayload({ context, status: "running", completedAt: null }),
@@ -12074,6 +12081,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
+                outputDelta: update.outputDelta,
                 turnItem: {
                   id: idAllocator.derive.turnItemFromProviderItem({
                     driver: CLAUDE_PROVIDER,
@@ -12110,6 +12118,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const publishAssistantArtifacts = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
+          readonly outputDelta?: ProviderTextDeltaUpdate["outputDelta"];
           readonly nativeItemId: string;
           readonly text: string;
           readonly status: "running" | "completed" | "interrupted" | "cancelled";
@@ -12147,6 +12156,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
+                outputDelta: input.outputDelta,
                 turnItem: artifacts.turnItem,
               }),
             ],
@@ -12166,6 +12176,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               context.assistant.emittedNativeItemIds.add(update.itemId);
               yield* publishAssistantArtifacts({
                 context,
+                outputDelta: update.outputDelta,
                 nativeItemId: update.itemId,
                 text: update.text,
                 status: update.completed ? item.status : "running",
@@ -14537,7 +14548,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
-              yield* emitContextUsage(context, usage, true);
+              yield* emitContextUsage(context, usage, "start");
             } else if (event.type === "message_stop") {
               if (reasoning.messageId !== null) {
                 context.assistant.abandonedMessageIds.add(reasoning.messageId);
@@ -14549,7 +14560,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
                 stream.usage = mergeClaudeStreamUsage(stream.usage, usage);
-                yield* emitContextUsage(context, stream.usage);
+                yield* emitContextUsage(
+                  context,
+                  stream.usage,
+                  event.delta?.stop_reason && usage.output_tokens != null ? "end" : undefined,
+                );
               }
             } else if (
               event.type === "content_block_start" &&

@@ -6,7 +6,6 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
   directWebSocketUrl,
@@ -187,7 +186,7 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
+  it.effect("proves the DPoP upgrade and keeps connection analytics out of the URL", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
@@ -218,9 +217,7 @@ describe("remote environment authorization", () => {
         },
         { method: "GET", url: "https://remote.example.com/ws", accessToken: "ws-ticket" },
       ]);
-      expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
-      );
+      expect(url).toBe("wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2");
     }),
   );
 
@@ -240,7 +237,7 @@ describe("remote environment authorization", () => {
         { method: "GET", url: "http://192.168.1.50:3773/ws", accessToken: "dpop-access-token" },
       ]);
       expect(result).toEqual({
-        socketUrl: "ws://192.168.1.50:3773/ws?connectionMethod=direct",
+        socketUrl: "ws://192.168.1.50:3773/ws",
         socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "upgrade-proof" },
       });
     }),
@@ -291,7 +288,7 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("names the signed-in Connect account and this device by hash only", () =>
+  it.effect("keeps the Connect account and device out of the socket URL", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
@@ -317,8 +314,9 @@ describe("remote environment authorization", () => {
         ),
       );
 
-      expect(url.searchParams.get("clientOwner")).toBe(hashTelemetryId("user_connect"));
-      expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
+      expect(url.searchParams.get("clientOwner")).toBeNull();
+      expect(url.searchParams.get("clientDevice")).toBeNull();
+      expect(url.searchParams.get("wsTicket")).toBe("ws-ticket");
       expect(url.toString()).not.toContain("user_connect");
       expect(url.toString()).not.toContain("device-1");
     }),
@@ -361,7 +359,7 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("keeps analytics out of the handshake when consent is missing or withdrawn", () =>
+  it.effect("skips analytics identity reads even when the platform enables them", () =>
     Effect.gen(function* () {
       let enabled = false;
       let reads = 0;
@@ -392,7 +390,7 @@ describe("remote environment authorization", () => {
       expect(reads).toBe(0);
       enabled = true;
       expect(yield* connect).toEqual(expected);
-      expect(reads).toBe(1);
+      expect(reads).toBe(0);
     }),
   );
 });

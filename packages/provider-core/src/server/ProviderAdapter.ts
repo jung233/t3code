@@ -193,6 +193,13 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     providerTurn: OrchestrationV2ProviderTurn,
+    /** Output of one newly completed model response from the adapter's usage stream. */
+    responseUsage: Schema.optional(
+      Schema.Struct({
+        outputTokens: Schema.Int,
+        reasoningTokens: Schema.optional(Schema.Int),
+      }),
+    ),
     /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
@@ -217,6 +224,8 @@ export const ProviderAdapterEvent = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    /** Host arrival times before the adapter combines deltas for this snapshot. */
+    outputDelta: Schema.optional(Schema.Struct({ firstAtMs: Schema.Int, lastAtMs: Schema.Int })),
     /** A transient 429 can still be a transport error without proof of exhausted quota. */
     rateLimited: Schema.optional(Schema.Boolean),
     /** Native children can retry against a different upstream than their parent. */

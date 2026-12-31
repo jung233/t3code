@@ -52,6 +52,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+  onOpenInSystem?: (() => Promise<boolean>) | undefined;
   onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
@@ -84,6 +85,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   theme,
   threadRef,
   onOpen,
+  onOpenInSystem,
   onOpenInPanel,
   resolveOpenInDiff,
   openInEditorMenuLabel,
@@ -273,6 +275,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       const clicked = await api.contextMenu.show(
         [
           ...(onOpenMedia ? ([{ id: "preview-media", label: gt`Preview media` }] as const) : []),
+          ...(onOpenInSystem && !isDirectory && threadRef && panelPath
+            ? ([{ id: "open-preview", label: gt`Open preview` }] as const)
+            : []),
           ...(openInDiff ? ([{ id: "open-in-diff", label: gt`Open diff` }] as const) : []),
           ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
           ...(onOpenInBrowser
@@ -295,6 +300,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
       if (clicked === "preview-media") {
         onOpenMedia?.();
+        return;
+      }
+      if (clicked === "open-preview") {
+        handleOpenInFilePreview();
         return;
       }
       if (clicked === "open-in-diff") {
@@ -354,12 +363,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const canOpenInEditor = onOpen !== undefined;
   const canOpenInBrowser = onOpenInBrowser !== undefined;
   const canOpenInPanel = threadRef !== undefined && Boolean(panelPath);
-  const hasPrimaryAction = hasMarkdownFilePrimaryAction({
-    canOpenInEditor,
-    canOpenInBrowser,
-    canOpenInPanel,
-    canOpenMedia: onOpenMedia !== undefined,
-  });
+  const hasPrimaryAction =
+    (onOpenInSystem !== undefined && !isDirectory) ||
+    hasMarkdownFilePrimaryAction({
+      canOpenInEditor,
+      canOpenInBrowser,
+      canOpenInPanel,
+      canOpenMedia: onOpenMedia !== undefined,
+    });
   const useBrowserPrimaryAction = shouldUseMarkdownFileBrowserPrimaryAction({
     canOpenInEditor,
     canOpenInBrowser,
@@ -371,6 +382,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     event.stopPropagation();
     if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
       handleOpenInEditor();
+      return;
+    }
+    if (onOpenInSystem && !isDirectory && !event.shiftKey && !event.altKey) {
+      if (event.detail > 1) return;
+      void onOpenInSystem().then((opened) => {
+        if (!opened) handleOpenInFilePreview();
+      }, handleOpenInFilePreview);
       return;
     }
     if (useBrowserPrimaryAction) {
@@ -490,6 +508,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.threadRef === next.threadRef &&
     previous.appIcon === next.appIcon &&
     previous.onOpen === next.onOpen &&
+    previous.onOpenInSystem === next.onOpenInSystem &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&

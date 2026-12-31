@@ -13,6 +13,7 @@ import type { ProjectEntry } from "@t3tools/contracts/project";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -54,6 +55,7 @@ import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
+import { useOpenSystemDocument } from "./useOpenSystemDocument";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
@@ -205,6 +207,7 @@ export default function FileBrowserPanel({
   const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const openSystemDocument = useOpenSystemDocument(environmentId);
   const copyFile = useFileCopy(environmentId);
   const {
     entries: directoryEntries,
@@ -839,10 +842,22 @@ export default function FileBrowserPanel({
               loadDirectoryOpenedInSearch(path);
               return;
             }
+            if (entryKindsRef.current.get(path) !== "file") return;
+            // Opening a system viewer requires an explicit click on a file.
+            if (openSystemDocument && systemDocumentMimeType(path)) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.detail > 1) return;
+              const documentPath = panelPath(path);
+              const preview = () => onOpenFile(documentPath, "preview");
+              void openSystemDocument(cwd, documentPath).then((opened) => {
+                if (!opened) preview();
+              }, preview);
+              return;
+            }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
             const selected = model.getSelectedPaths();
             if (selected.length !== 1 || selected[0] !== path) return;
-            if (entryKindsRef.current.get(path) !== "file") return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}

@@ -160,6 +160,7 @@ import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
   useCallback,
+  createContext,
   useContext,
   useEffect,
   useEffectEvent,
@@ -215,6 +216,8 @@ import { messageImageGallery } from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
+import { systemDocumentMimeType } from "@t3tools/shared/fileLinks";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
@@ -920,17 +923,19 @@ function MessageAttachmentFile(props: {
     })();
   };
 
+  const documentType = Platform.OS === "android" ? systemDocumentMimeType(attachment.name) : null;
   const openAttachment = () =>
-    isPdf
+    isPdf || documentType
       ? props.onPressPreview({
-          kind: "pdf",
+          kind: isPdf ? "pdf" : "document",
           name: attachment.name,
+          mimeType: documentType ?? "application/pdf",
           environmentId: props.environmentId,
           resource: {
             _tag: "attachment",
             attachmentId: attachment.id,
             fileName: attachment.name,
-            mimeType: "application/pdf",
+            mimeType: attachment.mimeType,
           },
           sourceIdentifier,
         })
@@ -1488,6 +1493,10 @@ function useFileLinkCheckpoints(
   return atom === null ? undefined : checkpoints;
 }
 
+export const AskInSideChatContext = createContext<((citation: AssistantCitation) => void) | null>(
+  null,
+);
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1509,16 +1518,19 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const gt = useGT();
   const locale = useFormattingLocale();
   const liveMarkdown = useLiveThreadLinkLabels(props.markdown, props.environmentId);
+  const askInSideChat = useContext(AskInSideChatContext);
   const [quoteSelection, setQuoteSelection] = useState<{
     markdown: string;
+    inSideChat: boolean;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
   } | null>(null);
   if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
   const quoteChoices = quoteSelection?.selectors ?? [];
-  const cite = ({ selector }: (typeof quoteChoices)[number]) => {
-    if (!props.citationSource || !props.onCiteAssistantText) return;
+  const cite = ({ selector }: (typeof quoteChoices)[number], inSideChat: boolean) => {
     setQuoteSelection(null);
-    props.onCiteAssistantText({
+    const sendQuote = inSideChat ? askInSideChat : props.onCiteAssistantText;
+    if (!props.citationSource || !sendQuote) return;
+    sendQuote({
       version: 1,
       environmentId: props.environmentId,
       ...props.citationSource,
@@ -1546,9 +1558,10 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
         onCopyThought={props.onCopyThought}
+        canAskInSideChat={askInSideChat !== null}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
-            ? (text, path) => {
+            ? (text, path, inSideChat = false) => {
                 if (!text.trim()) return;
                 if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
                   Dialog.alert(
@@ -1565,8 +1578,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                if (selectors.length === 1) cite(selectors[0]!);
-                else setQuoteSelection({ markdown: liveMarkdown, selectors });
+                if (selectors.length === 1) cite(selectors[0]!, inSideChat);
+                else setQuoteSelection({ markdown: liveMarkdown, selectors, inSideChat });
               }
             : undefined
         }
@@ -1600,7 +1613,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   key={choice.selector.start}
                   label={gt`Occurrence ${{ index: choice.index + 1 }} of ${{ count: choice.count }}`}
                   description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
-                  onPress={() => cite(choice)}
+                  onPress={() => cite(choice, quoteSelection?.inSideChat === true)}
                 />
               ))}
             </ListSection>
@@ -1615,7 +1628,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
   readonly citationPath?: string;
-  readonly onCiteText?: (text: string, path: string) => void;
+  readonly onCiteText?: (text: string, path: string, inSideChat?: boolean) => void;
+  readonly canAskInSideChat: boolean;
   readonly onCopyThought?: () => void;
   /** The reply's reference definitions, passed down by the enclosing fold. */
   readonly definitions?: ReadonlyArray<string> | undefined;
@@ -1673,6 +1687,7 @@ function AssistantMarkdownBlocks(props: {
         );
       }
       if (segment.markdown.trim().length === 0) return null;
+      const path = `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`;
       const markdownProps = {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
@@ -1681,10 +1696,11 @@ function AssistantMarkdownBlocks(props: {
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
         onCopyThought: props.onCopyThought,
-        onCiteText: props.onCiteText
-          ? (text: string) =>
-              props.onCiteText?.(text, `${props.citationPath ?? ""}${blockIndex}:${segmentIndex}`)
-          : undefined,
+        onCiteText: props.onCiteText ? (text: string) => props.onCiteText?.(text, path) : undefined,
+        onAskInSideChat:
+          props.canAskInSideChat && props.onCiteText
+            ? (text: string) => props.onCiteText?.(text, path, true)
+            : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
       };
@@ -2506,6 +2522,7 @@ function renderFeedEntry(
   if (entry.type === "html-render") {
     return (
       <ThreadHtmlRender
+        key={JSON.stringify([props.environmentId, props.threadId, entry.render.attachmentId])}
         citeItemId={props.canCiteInThread ? entry.itemId : undefined}
         onCite={
           props.onCiteAssistantText &&
@@ -4112,11 +4129,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       navigation.navigate("WorkflowRun", workflowRun);
       return;
     }
+    if (Platform.OS === "android" && !imageEmbed && /^https?:\/\//i.test(href)) {
+      void tryOpenWebLink(normalizeNativeMarkdownUrl(href), "markdown-link").then((opened) => {
+        if (!opened && !request.signal.aborted) void openPullRequest(href);
+      });
+      return;
+    }
     const media = resolveMarkdownMediaPreview(href, {
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed,
+      systemDocuments: Platform.OS === "android",
     });
     if (media && media.kind !== "file") {
       void Haptics.selectionAsync();

@@ -224,13 +224,53 @@ describe("CodexAdapter assistant message streaming", () => {
 
       assert.equal(completedText, "item final");
       assert.deepEqual(yield* Ref.get(updates), [
-        { turnId: "turn-1", itemId: "message-1", text: "item final", completed: true },
-        { turnId: "turn-1", itemId: "message-2", text: "turn final", completed: true },
+        {
+          turnId: "turn-1",
+          itemId: "message-1",
+          text: "item final",
+          completed: true,
+          outputDelta: { firstAtMs: 0, lastAtMs: 0 },
+        },
+        {
+          turnId: "turn-1",
+          itemId: "message-2",
+          text: "turn final",
+          completed: true,
+          outputDelta: { firstAtMs: 0, lastAtMs: 0 },
+        },
       ]);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("50 millis");
       yield* Effect.yieldNow;
       assert.equal((yield* Ref.get(updates)).length, 2);
+    }),
+  );
+
+  it.effect("preserves the arrival times of deltas delivered in one buffered snapshot", () =>
+    Effect.gen(function* () {
+      const updates: ProviderTextDeltaUpdate[] = [];
+      const coalescer = yield* makeProviderTextDeltaCoalescer({
+        flushIntervalMs: 50,
+        emit: (update) =>
+          Effect.sync(() => {
+            updates.push(update);
+          }),
+      });
+      const ids = { turnId: "turn", itemId: "answer" };
+      yield* coalescer.append({ ...ids, delta: " " });
+      yield* TestClock.adjust("10 millis");
+      yield* coalescer.append({ ...ids, delta: "first" });
+      yield* TestClock.adjust("15 millis");
+      yield* coalescer.append({ ...ids, delta: " second" });
+      yield* TestClock.adjust("100 millis");
+      yield* coalescer.complete(ids);
+      assert.deepEqual(
+        updates.map((update) => update.outputDelta),
+        [
+          { firstAtMs: 10, lastAtMs: 25 },
+          { firstAtMs: 10, lastAtMs: 25 },
+        ],
+      );
     }),
   );
 });

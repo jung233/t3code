@@ -240,27 +240,36 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
-  // A token sent later than the address check can reach another machine.
-  it.effect("a socket carries no token while the device id still loads from storage", () => {
-    const box = Story.Host.define("env-ticket-only", {
-      label: "Ticket Only",
+  it.effect("opens the checked address immediately and skips the analytics identity lookup", () => {
+    let identityReads = 0;
+    const box = Story.Host.define("env-private-upgrade", {
+      label: "Private Upgrade",
       httpBaseUrl: "http://192.168.1.63:3773",
       dpopEnabled: true,
     });
     return Story.make({
-      name: "header-upgrade-not-offered",
+      name: "header-upgrade-private",
       connection: { directWebSocketHeaders: "dpop" },
       hosts: [box],
     })(
       Story.Client.pair(box),
-      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
       Connection.expectState(box, { phase: "connected" }),
-      Story.do("the only socket used a ticket", (state) => {
-        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
+      Story.do("the socket used the fresh proof and skipped device storage", (state) => {
+        expect(identityReads).toBe(0);
+        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([
+          {
+            authorization: expect.stringMatching(/^DPoP /),
+            dpop: expect.stringContaining(":GET:/ws"),
+          },
+        ]);
       }),
     ).pipe(
       Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-        id: Effect.delay(Effect.succeedNone, "200 millis"),
+        id: Effect.suspend(() => {
+          identityReads++;
+          return Effect.delay(Effect.succeedNone, "200 millis");
+        }),
       }),
     );
   });

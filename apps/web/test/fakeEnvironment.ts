@@ -691,7 +691,29 @@ export function installFakeEnvironment(
   };
 }
 
-/** Answers the oldest unanswered command with the server's rejection. */
+/** Publish both views of a turn after the server accepts a message. */
+export function pushThreadSnapshot(thread: FakeThread): void {
+  const subscriber = threadSubscribers.get(thread.id);
+  if (!subscriber || !shellSubscriber)
+    throw new Error(`Missing thread subscription for ${thread.id}`);
+  threads = threads.map((previous) => (previous.id === thread.id ? thread : previous));
+  sequence += 1;
+  Effect.runSync(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: shellOf(thread),
+    }),
+  );
+  Effect.runSync(
+    Queue.offerAll(subscriber, [
+      { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+      { kind: "synchronized" },
+    ]),
+  );
+}
+
 /** Delivers a live event to the open thread's subscription, as the server streams one. */
 export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   const subscriber = threadSubscribers.get(event.threadId);
@@ -700,6 +722,7 @@ export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   Effect.runSync(Queue.offer(subscriber, { kind: "event", sequence, event }));
 }
 
+/** Answers the oldest unanswered command with the server's rejection. */
 export async function rejectPendingCommand(message: string): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");

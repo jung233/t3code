@@ -21,6 +21,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
+import { MeshNetworkPanel } from "../connection/MeshNetwork";
 import { useConnectionController } from "../connection/useConnectionController";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thread-swipe-actions";
 import {
@@ -139,6 +140,7 @@ export function SettingsEnvironmentsRouteScreen() {
             ) : undefined
           }
         >
+          <MeshNetworkPanel />
           {environments.length === 0 && available.length === 0 && listError === null && !loading ? (
             <NoEnvironments onAdd={add} />
           ) : null}

@@ -901,9 +901,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const dpopSocketHeaders =
     options.directWebSocketHeaders === true || options.directWebSocketHeaders === "dpop";
 
-  // The token may only leave while the check of its address is fresh. A ticket request leaves at
-  // once, so a socket with headers does too, or not at all: while the device id for its URL still
-  // loads from storage, the connect goes on as without headers.
+  // Use headers only while the address check is fresh. A delayed URL falls back to a ticket.
   const dpopHeaderSocket = Effect.fnUntraced(function* (wsBaseUrl: string, accessToken: string) {
     if (!dpopSocketHeaders) return Option.none();
     const building = yield* directWebSocketUrl({

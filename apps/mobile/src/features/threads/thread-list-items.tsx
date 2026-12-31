@@ -168,6 +168,7 @@ import {
   threadListShowMoreAccessibilityLabel,
 } from "./threadList";
 import { QueuedMessageIcon } from "./queued-message-icon";
+import { environmentPresentations } from "../../state/presentation";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
@@ -1630,11 +1631,33 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ids.has(thread.environmentId),
   );
   const syncing = !props.preview && liveSyncing;
-  const statusEntry = threadRowStatusLabel(status, {
+  const tunnel = useAtomValue(
+    environmentPresentations.presentationAtom(thread.environmentId),
+    (environment) => environment?.connection.tunnel,
+  );
+  const rowStatus = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const statusEntry =
+    rowStatus && tunnel && (status === "connecting" || status === "reconnecting")
+      ? {
+          ...rowStatus,
+          label:
+            tunnel === "checking"
+              ? msg("Checking connection…")
+              : tunnel === "localConnecting"
+                ? msg("Local network, T3 connecting…")
+                : tunnel === "login"
+                  ? msg("Sign in to Tailscale")
+                  : tunnel === "syncing"
+                    ? msg("Syncing T3…")
+                    : tunnel === "retrying"
+                      ? msg("Retrying T3…")
+                      : msg("Tunnel established, T3 connecting…"),
+        }
+      : rowStatus;
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),

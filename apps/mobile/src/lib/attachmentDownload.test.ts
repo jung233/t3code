@@ -75,6 +75,7 @@ vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSo
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
+  openAttachmentInViewer,
   shareLocalAttachment,
 } from "./attachmentDownload";
 import { isForegroundHandoffActive } from "./foreground-handoff";
@@ -148,12 +149,40 @@ describe("downloadAndShareAttachment", () => {
 });
 
 describe("attachment preview files", () => {
-  it("downloads for playback without requiring a share sheet and removes the file on close", async () => {
+  it("opens paired attachment URLs through the native file downloader", async () => {
+    const url = "https://pc.tail.ts.net/api/assets/signed-token/report.pdf";
+    const signal = new AbortController().signal;
+    await openAttachmentInViewer({
+      uri: url,
+      attachment: input.attachment,
+      signal,
+    });
+
+    expect(mocks.download).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ uri: expect.stringContaining("/report.pdf") }),
+      { signal },
+    );
+    expect(mocks.open).toHaveBeenCalledWith(
+      expect.stringContaining("/report.pdf"),
+      "application/pdf",
+    );
+  });
+
+  it("downloads paired attachments for playback without requiring a share sheet", async () => {
     mocks.available.mockResolvedValue(false);
+    const url = "https://pc.tail.ts.net/api/assets/signed-token/report.pdf";
+    const signal = new AbortController().signal;
     const file = await downloadAttachmentForPreview({
       ...input,
-      signal: new AbortController().signal,
+      url,
+      signal,
     });
+    expect(mocks.download).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ uri: expect.stringContaining("/report.pdf") }),
+      { signal },
+    );
     expect(file?.uri.endsWith("/report.pdf")).toBe(true);
     expect(mocks.available).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();

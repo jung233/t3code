@@ -5,8 +5,11 @@ import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
-import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
+import type {
+  downloadAttachmentForPreview,
+  downloadAndShareAttachment,
+  openAttachmentInViewer,
+} from "../../lib/attachmentDownload";
 import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
@@ -15,6 +18,7 @@ const harness = vi.hoisted(() => ({
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
+  openViewer: vi.fn<typeof openAttachmentInViewer>(),
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
@@ -29,6 +33,7 @@ vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview:
 vi.mock("../../lib/attachmentDownload", () => ({
   downloadAndShareAttachment: harness.share,
   downloadAttachmentForPreview: harness.download,
+  openAttachmentInViewer: harness.openViewer,
   nativeViewerErrorMessage: () => "",
   shareLocalAttachment: vi.fn(),
 }));
@@ -258,6 +263,21 @@ it("closes the preview when the selected image cannot be resolved", async () => 
   expect(harness.alert).toHaveBeenCalledOnce();
 });
 
+it("closes the PDF preview after a successful handoff to the Android viewer", async () => {
+  const uri = "https://signed.test/guide.pdf";
+  harness.openViewer.mockResolvedValueOnce(undefined);
+  harness.download.mockClear();
+  await using preview = await openGallery({ kind: "pdf", name: "guide.pdf", uri }, [], false);
+  expect(harness.openViewer).toHaveBeenCalledWith(
+    expect.objectContaining({
+      uri,
+      attachment: { name: "guide.pdf", mimeType: "application/pdf" },
+    }),
+  );
+  expect(preview.onRequestClose).toHaveBeenCalledOnce();
+  expect(harness.download).not.toHaveBeenCalled();
+});
+
 it("loads a workspace PDF when retried after reconnecting through a new address", async () => {
   const unavailableUrl = "https://previous.test/manual.pdf";
   const currentUrl = "https://reconnected.test/manual.pdf";
@@ -274,12 +294,16 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
     actionsSource: { name: "manual.pdf", mimeType: "application/pdf", environmentId, resource },
   } as const;
   let reachableUrl: string | null = null;
+  harness.openViewer.mockRejectedValueOnce(new Error("Viewer unavailable"));
   harness.refreshAssetUrl.mockImplementation(async () => reachableUrl);
   harness.download.mockImplementation(async ({ url }) => {
     if (url !== reachableUrl) throw new Error("Address unreachable");
     return { uri: localPdf, share: async () => {}, dispose: () => {} };
   });
   await using preview = await openGallery(pdf, [], false);
+  expect(harness.openViewer).toHaveBeenLastCalledWith(
+    expect.objectContaining({ uri: unavailableUrl }),
+  );
   expect(preview.container.textContent).toContain("Could not load PDF");
 
   reachableUrl = currentUrl;
@@ -287,5 +311,6 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
     (button) => button.textContent === "Try again",
   )!;
   await act(async () => retry.click());
+  expect(harness.download).toHaveBeenLastCalledWith(expect.objectContaining({ url: currentUrl }));
   expect(preview.container.textContent).toBe("Project manual");
 });

@@ -528,13 +528,14 @@ export function useThreadComposerState(input: {
   );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
   // A sent message is not yet a run, so the last run's suggestion would return until it starts.
-  const promptSuggestion =
-    activeThreadBusy ||
+  const loopBlocked =
     selectedThreadQueuedMessages.length > 0 ||
     selectedThreadPendingAcknowledgedMessages.length > 0 ||
     isCompacting ||
     queuedRunEdit !== null ||
-    selectedDraft.freshContext === true
+    selectedDraft.freshContext === true;
+  const promptSuggestion =
+    activeThreadBusy || loopBlocked
       ? null
       : offeredPromptSuggestion(
           promptSuggestionQuery.data,
@@ -1133,7 +1134,21 @@ export function useThreadComposerState(input: {
   };
 
   return {
-    promptSuggestion,
+    inputLoopSource:
+      latestRun &&
+      serverConfig?.settings.promptSuggestionsEnabled === true &&
+      promptSuggestionQuery.error === null
+        ? {
+            suggestion: promptSuggestion,
+            runs: selectedThreadProjection?.projection.runs ?? [],
+            blocked:
+              loopBlocked ||
+              !selectedThreadProjection ||
+              queueHeld ||
+              selectedEnvironmentRuntime?.connectionState !== "connected" ||
+              runtimeMode !== selectedThread?.runtimeMode,
+          }
+        : null,
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadActivityRun,

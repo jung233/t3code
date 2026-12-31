@@ -30,6 +30,7 @@ import type {
   ServerAuthInvalidCredentialError,
 } from "./EnvironmentAuth.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
+import * as MeshGrant from "./MeshGrant.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
   REUSABLE_DEV_SESSION_EXPIRES_AT,
@@ -748,10 +749,12 @@ const make = Effect.gen(function* () {
   });
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
+      const binding = yield* MeshGrant.Current;
       const sessionId = AuthSessionId.make(
-        yield* random
-          .uuidV4()
-          .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
+        binding +
+          (yield* random
+            .uuidV4()
+            .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })))),
       );
       const issuedAt = yield* DateTime.now;
       const expiresAt = DateTime.add(issuedAt, {
@@ -852,6 +855,7 @@ const make = Effect.gen(function* () {
   const verify: SessionStore["Service"]["verify"] = Effect.fn("SessionStore.verify")(
     function* (token) {
       if (devAuth?.matches(token)) {
+        if (yield* MeshGrant.Current) return yield* new InvalidSessionTokenSignatureError({});
         const row = yield* authSessions
           .getById({ sessionId: devAuth.sessionId })
           .pipe(
@@ -899,6 +903,9 @@ const make = Effect.gen(function* () {
       const claims = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
+      if (!MeshGrant.matches(claims.sid, yield* MeshGrant.Current)) {
+        return yield* new InvalidSessionTokenSignatureError({});
+      }
 
       const observedAt = yield* DateTime.now;
       const expiresAt = DateTime.make(claims.exp);
@@ -1058,6 +1065,9 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
       // The token's own expiry is ignored here: the session row's expiry is the renewal window.
+      if (!MeshGrant.matches(claims.sid, yield* MeshGrant.Current)) {
+        return yield* new InvalidSessionTokenSignatureError({});
+      }
       if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
@@ -1178,6 +1188,9 @@ const make = Effect.gen(function* () {
     const claims = yield* decodeWebSocketClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
       Effect.mapError((cause) => new InvalidWebSocketTokenPayloadError({ cause })),
     );
+    if (!MeshGrant.matches(claims.sid, yield* MeshGrant.Current)) {
+      return yield* new InvalidWebSocketTokenSignatureError({});
+    }
     if (claims.sid.startsWith(REUSABLE_DEV_SESSION_PREFIX) && claims.sid !== devAuth?.sessionId) {
       return yield* new UnknownWebSocketSessionError({ sessionId: claims.sid });
     }

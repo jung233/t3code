@@ -4,6 +4,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import {
   connectionErrorText,
+  tunnelProgressText,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@t3tools/client-runtime/connection";
@@ -119,7 +120,7 @@ export function EnvironmentConnectionNotice(props: {
         )}
 
         <Text className="text-center text-lg font-t3-bold text-foreground">
-          {noticeTitle(
+          {props.connection.tunnel ? tunnelProgressText(props.connection.tunnel, m) : noticeTitle(
             props.connection.phase,
             props.environmentLabel,
             props.connection.awaitingApproval === true,

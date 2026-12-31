@@ -18,6 +18,7 @@ import * as NativeWebSocket from "../native/nativeWebSocket";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
+import { probeMeshTunnel } from "./mesh-tunnel";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -60,6 +61,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
+      tunnelProbe: probeMeshTunnel,
       ...serverConfigOptions,
       // Bearer pairings keep tickets: they connect today through proxies that drop upgrade headers.
       ...(NativeWebSocket.supportsHeaders ? { directWebSocketHeaders: "dpop" as const } : {}),

@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  ProviderTurnId,
   RunId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -12,6 +13,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ReplyProgress,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
@@ -222,7 +224,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
     streamFor: (
       attempt: number,
       input: OrchestrationV2SubscribeThreadInput,
-    ) => Stream.Stream<OrchestrationV2ThreadStreamItem>,
+    ) => Stream.Stream<OrchestrationV2ThreadStreamItem | ReplyProgress>,
     options?: {
       readonly initialText?: string;
       readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
@@ -374,7 +376,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
 
   it.effect("opts into acceptTextDeltas and forces a snapshot resync on offset mismatch", () =>
     Effect.gen(function* () {
-      const firstStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const firstStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem | ReplyProgress>();
       const secondStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
       const harness = yield* makeDeltaHarness((attempt) =>
         Stream.fromQueue(attempt === 1 ? firstStream : secondStream),
@@ -402,9 +404,19 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         threadId: v2ThreadId,
         afterSequence: 10,
         acceptTextDeltas: true,
+        acceptSpeed: true,
       });
       expect(Option.getOrNull(afterValid.data)?.messages[0]?.text).toBe("Hello");
       expect(Option.getOrNull(afterValid.data)?.turnItems[0]).toMatchObject({ text: "Hello" });
+
+      yield* Queue.offer(firstStream, {
+        kind: "reply-progress",
+        providerTurnId: ProviderTurnId.make("turn"),
+        timing: { firstTextAtMs: 1000, activeMs: 500, estimatedTokens: 12 },
+      });
+      const sampled = yield* harness.waitForState((value) => value.replyProgress != null);
+      expect(sampled.sequence).toBe(11);
+      expect(sampled.data).toBe(afterValid.data);
 
       // Send a mismatched offset delta: must NOT corrupt "Hello", must force a snapshot resubscribe.
       yield* Queue.offer(firstStream, {

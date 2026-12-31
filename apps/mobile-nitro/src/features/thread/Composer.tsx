@@ -54,6 +54,16 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import {
+  createInputLoop,
+  inputLoopAvailable,
+  inputLoopTurn,
+  type InputLoopContext,
+} from "@t3tools/client-runtime/input-loop";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { InputLoopButton, InputLoopBanner } from "./InputLoopControls.tsx";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -170,7 +180,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage, threadEnvironment } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -225,6 +235,8 @@ import {
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
+import { ComposerContextMeter, ComposerReplySpeed } from "./ComposerUsage.tsx";
+import { selectComposerContext } from "@t3tools/client-runtime/state/composer-usage";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
@@ -723,6 +735,9 @@ export const Composer = memo(function Composer(props: {
     readonly onBackgroundWorkRefusal: () => void;
     /** The provider's predicted next prompt; a space typed into the empty composer inserts it. */
     readonly promptSuggestion: OrchestrationV2PromptSuggestion | null;
+    readonly loop:
+      | (Pick<InputLoopContext, "latestRun" | "runs"> & { readonly runtimeMode: string })
+      | null;
   };
 }) {
   const theme = useTheme();
@@ -1607,7 +1622,85 @@ export const Composer = memo(function Composer(props: {
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
+  const [inputLoop] = useState(createInputLoop);
+  const loopSource = props.run?.loop;
+  const showInputLoop =
+    !!loopSource &&
+    inputLoopAvailable(loopSource.latestRun) &&
+    props.onSend === undefined &&
+    queuedEdit === null &&
+    canOperate;
+  const loopBlocked =
+    !showInputLoop ||
+    !connected ||
+    !sendOpen ||
+    dictating ||
+    redirectsApproval ||
+    freshSession ||
+    draftRunsLocally ||
+    reviewCommentCount > 0 ||
+    attachments.length > 0 ||
+    controls?.canResume === true ||
+    (controls?.queuedCount ?? 0) > 0 ||
+    (compaction.tokens !== null && !compaction.keepFullHistory) ||
+    loopSource?.runtimeMode !== picks.runtimeMode ||
+    loopSource?.latestRun?.runId === sentOverSuggestionRunId;
+  const loopDisabled = loopBlocked || draft.length > 0;
+  useLayoutEffect(() => {
+    if (!loopSource || !showInputLoop) return inputLoop.stop();
+    inputLoop.update({
+      ...loopSource,
+      scope: JSON.stringify([composerKey, draftKey, picks.selection, picks.runtimeMode]),
+      blocked: loopBlocked,
+      suggestion: controls?.busy === true ? null : (props.run?.promptSuggestion ?? null),
+      readDraft: () =>
+        currentAppState() === "active" &&
+        editor.current &&
+        !sendInFlightRef.current &&
+        latestDraftKey.current === draftKey &&
+        attachmentsCurrent() &&
+        appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef)).length === 0 &&
+        appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId)) ===
+          "connected" &&
+        readComposerDraft(draftKey).text === draftRef.current
+          ? draftRef.current
+          : null,
+      writeDraft: showDraft,
+      send: async (offer, stillCurrent) => {
+        if (!stillCurrent()) return null;
+        const messageId = MessageId.make(randomUUID());
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.startTurn,
+          {
+            environmentId,
+            input: inputLoopTurn(offer, messageId, {
+              threadId: props.threadRef.threadId,
+              creationSource: "mobile",
+              runtimeMode: picks.runtimeMode,
+              interactionMode: "default",
+              ...(picks.selection ? { modelSelection: picks.selection } : {}),
+            }),
+          },
+          { reportFailure: false },
+        );
+        return result._tag === "Success" ? messageId : null;
+      },
+    });
+  });
+  useLayoutEffect(() => {
+    if (!showInputLoop) return;
+    const unsubscribe = onAppStateChange((phase) => {
+      if (phase !== "active") inputLoop.stop();
+    });
+    return () => {
+      unsubscribe();
+      inputLoop.stop();
+    };
+  }, [inputLoop, showInputLoop]);
   const send = async (followUp?: ActiveTurnComposerAction) => {
+    if (inputLoop.getSnapshot().phase === "sending") return;
+    inputLoop.stop();
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
@@ -1918,9 +2011,14 @@ export const Composer = memo(function Composer(props: {
         enabled={canOperate}
       />
     );
+  const contextMeter = useAtomValue(
+    environmentThreadDetails.structureValueAtom(props.threadRef, selectComposerContext),
+  );
   const trailingControls = (
     <>
       {compactControl}
+      {showInputLoop ? <InputLoopButton loop={inputLoop} disabled={loopDisabled} /> : null}
+      {contextMeter ? <ComposerContextMeter meter={contextMeter} /> : null}
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} summary={summary} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
@@ -2001,7 +2099,8 @@ export const Composer = memo(function Composer(props: {
     }),
     [minHeight, rowPadding, rowPaddingVertical],
   );
-  const hasCompactAttachments = attachments.length > 0 || compactControl !== null;
+  const hasCompactAttachments =
+    attachments.length > 0 || compactControl !== null || contextMeter !== null;
   const textLayout = useMemo(
     () => ({
       flex: 1,
@@ -2052,6 +2151,10 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {showInputLoop ? <InputLoopBanner loop={inputLoop} disabled={loopDisabled} /> : null}
+      {props.run && !recording && !transcribing ? (
+        <ComposerReplySpeed threadRef={props.threadRef} />
+      ) : null}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}
@@ -2229,6 +2332,7 @@ export const Composer = memo(function Composer(props: {
                   };
                 }}
                 onChange={(state) => {
+                  if (state.text !== draftRef.current) inputLoop.stop();
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
                   if (
                     offeredPromptSuggestion !== null &&

@@ -5327,6 +5327,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                outputDelta: update.outputDelta,
                 turnItem: {
                   ...item,
                   type: "reasoning",
@@ -5431,6 +5432,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                outputDelta: update.outputDelta,
                 turnItem: artifacts.turnItem,
               });
               if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
@@ -6129,6 +6131,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                outputDelta: update.outputDelta,
                 turnItem: artifacts.turnItem,
               });
             }, Effect.orDie),
@@ -6573,7 +6576,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
-            accumulateCodexTurnTokenUsage(
+            const responseUsage = accumulateCodexTurnTokenUsage(
               usageStateForThread(payload.threadId),
               payload.turnId,
               payload.tokenUsage,
@@ -6590,6 +6593,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
+              responseUsage,
               threadId: context.projectionThreadId,
               providerTurn: {
                 id: context.providerTurnId,

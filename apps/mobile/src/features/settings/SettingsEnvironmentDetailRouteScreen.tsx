@@ -44,6 +44,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
+import { EnvironmentRouteDetails } from "../connection/EnvironmentRouteDetails";
 import { useReasonAlert } from "./components/ProblemRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -88,6 +89,10 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
   const saveIdentity = useSaveEnvironmentIdentity();
   const { entry, connection, serverConfig } = presentation;
   const { environmentId, label } = entry.target;
+  const connectedEnvironment =
+    connections.connectedEnvironments.find(
+      (environment) => environment.environmentId === environmentId,
+    ) ?? null;
   const outdated = entry.serverUpdateRequired === true;
   const access = useEnvironmentAccess(environmentId, presentation);
   const { connected } = access;
@@ -287,6 +292,14 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
               onPress={pressOffer}
             />
           </SettingsSection>
+        )}
+        {connectedEnvironment === null ? null : (
+          <EnvironmentRouteDetails
+            environmentId={environmentId}
+            displayUrl={connectedEnvironment.displayUrl}
+            connected={connected}
+            onRetry={connections.onReconnectEnvironment}
+          />
         )}
         {problemRows.length === 0 ? null : (
           <SettingsSection separated>{problemRows}</SettingsSection>

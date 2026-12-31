@@ -1,4 +1,4 @@
-import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { makeAssistantStreamingFilter, makeReplyProgress } from "./assistantStreaming.ts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -32,6 +32,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -1599,6 +1600,11 @@ export const layer: Layer.Layer<
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
         const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
+        const replyProgress = makeReplyProgress(
+          input.attempt,
+          (sample) => viewers.publishReply(input.run.threadId, sample),
+          (id) => viewers.finishReply(input.run.threadId, id),
+        );
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
@@ -2078,9 +2084,10 @@ export const layer: Layer.Layer<
         // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
         // A finished reply records its images' sizes once, so clients reserve their space on
         // first render instead of resizing rows as each asset URL arrives.
-        const withMessageMediaSizes = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterEvent,
+        const prepareProviderEvent = Effect.fnUntraced(function* (
+          incoming: ProviderAdapter.ProviderAdapterEvent,
         ) {
+          const event = replyProgress.sample(incoming, yield* Clock.currentTimeMillis);
           if (
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
@@ -2271,6 +2278,9 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(event.type === "turn.terminal"
+              ? { replyTiming: replyProgress.snapshot(event) }
+              : {}),
             ...(observedAt === null ? {} : { observedAt }),
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate
@@ -2358,7 +2368,11 @@ export const layer: Layer.Layer<
             }
           | undefined;
         const scheduleIdleFlush = Effect.suspend(() => {
-          const at = Math.min(assistantStreaming.nextIdleFlushAt() ?? Infinity, usage.dueAt());
+          const at = Math.min(
+            assistantStreaming.nextIdleFlushAt() ?? Infinity,
+            usage.dueAt(),
+            replyProgress.dueAt(),
+          );
           const watchesUsage = usage.dueAt() !== Infinity;
           if (
             idleFlushClosed ||
@@ -2407,6 +2421,7 @@ export const layer: Layer.Layer<
           if (idleFlushWake) yield* Fiber.interrupt(idleFlushWake.fiber);
           idleFlushWake = undefined;
           if (idleFlushClosed) return;
+          replyProgress.flush(now);
           const pending =
             wokeAt === "view" || viewers.isViewed(input.run.threadId)
               ? usage.finish()
@@ -2640,7 +2655,7 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
-              Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapEffect(prepareProviderEvent),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2688,6 +2703,7 @@ export const layer: Layer.Layer<
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),
+            Effect.ensuring(Effect.sync(replyProgress.close)),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
               Effect.gen(function* () {
@@ -3122,6 +3138,7 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
+        replyProgress.start(yield* Clock.currentTimeMillis);
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>

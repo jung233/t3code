@@ -1,0 +1,3 @@
+-keep class mesh.** { *; }
+-keep class go.** { *; }
+-keep class io.github.jung233.meshdesk.network.** { *; }

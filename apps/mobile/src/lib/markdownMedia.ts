@@ -6,7 +6,8 @@ import {
   audioMimeTypeFromExtension,
   mediaMimeTypeFromExtension,
 } from "@t3tools/shared/mediaPreview";
-import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { splitFilePathPosition, systemDocumentMimeType } from "@t3tools/shared/fileLinks";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import {
   mediaFileReference,
@@ -21,25 +22,6 @@ import type { FilePreviewSource } from "../components/ui/FilePreviewModal";
 import type { MediaVideoPreviewSource } from "./videoPreviewSource";
 import type { MediaActionsSource } from "./mediaActionsSource";
 
-const DOCUMENT_MIME_TYPES: Readonly<Record<string, string>> = {
-  ".pdf": "application/pdf",
-  ".csv": "text/csv",
-  ".tsv": "text/tab-separated-values",
-  ".doc": "application/msword",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".docm": "application/vnd.ms-word.document.macroenabled.12",
-  ".dotx": "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
-  ".xls": "application/vnd.ms-excel",
-  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  ".xlsm": "application/vnd.ms-excel.sheet.macroenabled.12",
-  ".xltx": "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
-  ".ppt": "application/vnd.ms-powerpoint",
-  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".pptm": "application/vnd.ms-powerpoint.presentation.macroenabled.12",
-  ".ppsx": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-  ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
-};
-
 export function resolveMarkdownMediaPreview(
   href: string,
   input: {
@@ -48,6 +30,7 @@ export function resolveMarkdownMediaPreview(
     readonly workspaceRoot: string | null | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
+    readonly systemDocuments?: boolean;
   },
 ):
   | { readonly kind: "image"; readonly source: FilePreviewSource }
@@ -67,13 +50,19 @@ export function resolveMarkdownMediaPreview(
         : mediaFileReference(path, input.workspaceRoot);
     const name = reference && mediaReferenceFileName(reference);
     const extension = name?.slice(name.lastIndexOf(".")).toLowerCase() ?? "";
+    const documentType = name ? systemDocumentMimeType(name) : null;
+    const previewType =
+      documentType ??
+      ([".docm", ".xlsm", ".pptm", ".dotx", ".xltx", ".potx"].includes(extension)
+        ? hostPreviewMimeTypeFromExtension(extension)
+        : null);
     const isFile = classified._tag === "WorkspaceFile" || /^\.[a-z0-9]+$/i.test(extension);
     if (
       name &&
       isFile &&
       mediaMimeTypeFromExtension(extension) === null &&
       (classified._tag !== "Direct" ||
-        Object.hasOwn(DOCUMENT_MIME_TYPES, extension) ||
+        previewType !== null ||
         audioMimeTypeFromExtension(extension) !== null)
     ) {
       const audioMimeType = audioMimeTypeFromExtension(extension);
@@ -81,12 +70,12 @@ export function resolveMarkdownMediaPreview(
         ? "audio"
         : extension === ".pdf"
           ? "pdf"
-          : classified._tag === "WorkspaceFile"
+          : classified._tag === "WorkspaceFile" && !(input.systemDocuments && documentType)
             ? "file"
             : "document";
       const mimeType =
         audioMimeType ??
-        (kind === "file" ? "text/plain" : DOCUMENT_MIME_TYPES[extension]) ??
+        (kind === "file" ? "text/plain" : previewType) ??
         "application/octet-stream";
       const common = {
         kind: kind === "pdf" ? ("pdf" as const) : ("document" as const),
@@ -111,10 +100,11 @@ export function resolveMarkdownMediaPreview(
         };
       }
       if (input.captured) return null;
+      const download = kind === "document" ? { disposition: "attachment" as const } : {};
       const resource = input.threadId
-        ? { _tag: "media-file" as const, threadId: input.threadId, path }
+        ? { _tag: "media-file" as const, threadId: input.threadId, path, ...download }
         : input.workspaceRoot
-          ? { _tag: "draft-workspace-file" as const, cwd: input.workspaceRoot, path }
+          ? { _tag: "draft-workspace-file" as const, cwd: input.workspaceRoot, path, ...download }
           : null;
       if (!resource) return null;
       return {

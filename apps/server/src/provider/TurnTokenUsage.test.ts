@@ -29,13 +29,18 @@ describe("billable native turn usage", () => {
     const state = makeCodexTurnTokenUsageState();
     state.activeTurnId = "turn";
     const first = update(breakdown(1010, 505, 102), breakdown(10, 5, 2));
-    accumulateCodexTurnTokenUsage(state, "turn", first);
-    accumulateCodexTurnTokenUsage(state, "turn", first);
-    accumulateCodexTurnTokenUsage(
-      state,
-      "turn",
-      update(breakdown(1030, 515, 108), breakdown(20, 10, 6)),
-    );
+    expect(accumulateCodexTurnTokenUsage(state, "turn", first)).toEqual({
+      outputTokens: 2,
+      reasoningTokens: 0,
+    });
+    expect(accumulateCodexTurnTokenUsage(state, "turn", first)).toBeUndefined();
+    expect(
+      accumulateCodexTurnTokenUsage(
+        state,
+        "turn",
+        update(breakdown(1030, 515, 108), breakdown(20, 10, 6)),
+      ),
+    ).toEqual({ outputTokens: 6, reasoningTokens: 0 });
     expect(completeCodexTurnTokenUsage(state, "turn", true)).toEqual({
       usageStatus: "complete",
       usageScope: "main_agent",
@@ -53,11 +58,13 @@ describe("billable native turn usage", () => {
     state.activeTurnId = "current";
     // A restored report can still provide the first baseline, before this turn reports usage.
     accumulateCodexTurnTokenUsage(state, "previous", previous);
-    accumulateCodexTurnTokenUsage(
-      state,
-      "current",
-      update(breakdown(140, 60, 25), breakdown(30, 15, 4)),
-    );
+    expect(
+      accumulateCodexTurnTokenUsage(
+        state,
+        "current",
+        update(breakdown(140, 60, 25), breakdown(30, 15, 4)),
+      ),
+    ).toBeUndefined();
     accumulateCodexTurnTokenUsage(state, "previous", previous);
     accumulateCodexTurnTokenUsage(
       state,

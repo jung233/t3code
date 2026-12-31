@@ -25,9 +25,21 @@ import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
+  awaitTunnel,
+  checkTunnel,
+  RouteTunnel,
+  TUNNEL_DIAL_MS,
+  tunnelDialBudget,
+  type TunnelRouteKind,
+  type TunnelStage,
+  withinTunnelDial,
+} from "./tunnel.ts";
+import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  credentialConnectionId,
+  isLearned,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -43,11 +55,11 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export type ConnectionDriverProgress =
   | {
-      readonly stage: "preparing";
+      readonly stage: "preparing" | TunnelStage;
       readonly target?: ConnectionTarget;
     }
   | {
-      readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
+      readonly stage: Exclude<ConnectionAttemptStage, "preparing" | TunnelStage>;
       readonly prepared: PreparedConnection;
       readonly session?: RpcSession.RpcSession;
     };
@@ -55,6 +67,7 @@ export type ConnectionDriverProgress =
 export interface RouteConnection {
   readonly prepared: PreparedConnection;
   readonly session: RpcSession.RpcSession;
+  readonly tunneled?: true;
 }
 
 export interface EnvironmentConnectionLease extends RouteConnection {
@@ -96,6 +109,7 @@ const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
 const HEADER_SOCKET_PATIENCE = "1 second";
 
 export interface ConnectionConnectOptions {
+  readonly attempt?: number;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** SSH routes whose preparation used up the last setup go last, even after cooled-down routes. */
@@ -122,11 +136,41 @@ export class ConnectionDriver extends Context.Service<
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    readonly usesTunnel?: (route: ConnectionRoute) => boolean;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+// A phone's approved private credential belongs to the paired origin. The host
+// can also advertise LAN endpoints that bypass that tunnel on a different network.
+function borrowsTunnelCredential(
+  entry: ConnectionCatalogEntry,
+  route: ConnectionRoute,
+  usesTunnel: (route: ConnectionRoute) => boolean,
+) {
+  if (!isLearned(route)) return false;
+  const id = connectionRouteId(route.target);
+  const owner = credentialConnectionId(id);
+  return (
+    owner !== id &&
+    connectionRoutes(entry).some(
+      (candidate) => connectionRouteId(candidate.target) === owner && usesTunnel(candidate),
+    )
+  );
+}
+
+export function routesForDial(
+  entry: ConnectionCatalogEntry,
+  usesTunnel?: (route: ConnectionRoute) => boolean,
+) {
+  const routes = usableRoutes(entry);
+  return usesTunnel
+    ? routes.filter((route) => !borrowsTunnelCredential(entry, route, usesTunnel))
+    : routes;
+}
+
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
+  allRoutes: ReadonlyArray<ConnectionRoute>,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
   connectRoute: (
     route: ConnectionRoute,
@@ -134,10 +178,6 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   routeOrder: RouteOrder = "responsive",
   options?: ConnectionConnectOptions,
 ) {
-  const allRoutes = usableRoutes(entry).filter(
-    (route) =>
-      options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId,
-  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -380,7 +420,12 @@ export const make = Effect.gen(function* () {
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
+  const probeTunnel = yield* RouteTunnel;
   const httpClient = yield* HttpClient.HttpClient;
+  const usesTunnel = (route: ConnectionRoute) => {
+    const url = routeHttpBaseUrl(route);
+    return url !== null && probeTunnel(url) !== undefined;
+  };
   const connectivity = yield* Connectivity.Connectivity;
   const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
 
@@ -420,11 +465,15 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const checkDescriptor = (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    timeoutMs = ROUTE_CHECK_TIMEOUT_MS,
+  ) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
-      // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
+      timeoutMs,
       hedge: false,
     }).pipe(
       Effect.option,
@@ -446,7 +495,18 @@ export const make = Effect.gen(function* () {
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    const probe = probeTunnel(httpBaseUrl);
+    return checkTunnel(probe).pipe(
+      Effect.flatMap((ready) =>
+        ready
+          ? checkDescriptor(
+              httpBaseUrl,
+              entry.target.environmentId,
+              routeKeepsItsHost(route),
+              probe ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS,
+            )
+          : Effect.succeed<RouteCheck>("silent"),
+      ),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
@@ -454,11 +514,16 @@ export const make = Effect.gen(function* () {
   };
 
   const checkHost = (prepared: PreparedConnection) =>
-    checkDescriptor(
-      prepared.httpBaseUrl,
-      prepared.environmentId,
-      prepared.httpBaseUrl.startsWith("https:"),
-    ).pipe(
+    checkTunnel(probeTunnel(prepared.httpBaseUrl)).pipe(
+      Effect.flatMap((ready) =>
+        ready
+          ? checkDescriptor(
+              prepared.httpBaseUrl,
+              prepared.environmentId,
+              prepared.httpBaseUrl.startsWith("https:"),
+            )
+          : Effect.succeed<RouteCheck>("silent"),
+      ),
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
@@ -482,6 +547,7 @@ export const make = Effect.gen(function* () {
     prepared: PreparedConnection,
     bearerToken: string,
     transportError: ConnectionAttemptError,
+    timeoutMs = ROUTE_CHECK_TIMEOUT_MS,
   ) =>
     // Direct-header WebSockets skip /api/auth/websocket-ticket on the happy path, so
     // an HTTP 401/403 upgrade rejection surfaces as a generic transport error until probed.
@@ -489,7 +555,7 @@ export const make = Effect.gen(function* () {
       httpBaseUrl: prepared.httpBaseUrl,
       bearerToken,
       use: "rpc",
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      timeoutMs,
     }).pipe(
       Effect.mapError((error) =>
         mapRemoteEnvironmentError(
@@ -515,15 +581,35 @@ export const make = Effect.gen(function* () {
   const open = Effect.fnUntraced(function* (
     reportProgress: ReportProgress,
     prepared: PreparedConnection,
+    mesh?: { route: TunnelRouteKind; remainingMs: number },
   ) {
     const directBearerToken =
       prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
         ? prepared.httpAuthorization.token
         : undefined;
     const session = yield* Effect.gen(function* () {
-      yield* reportProgress({ stage: "opening", prepared });
-      const opened = yield* sessions.connect(prepared);
-      yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+      const stage = mesh
+        ? mesh.route === "local"
+          ? "local-opening"
+          : "tunnel-opening"
+        : "opening";
+      yield* reportProgress({ stage, prepared });
+      const connect = sessions.connect(prepared);
+      const opened = yield* mesh
+        ? withinTunnelDial(
+            connect.pipe(Effect.tap((session) => session.socketOpened)),
+            mesh.remainingMs,
+          )
+        : connect;
+      yield* reportProgress({
+        stage: mesh
+          ? mesh.route === "local"
+            ? "local-synchronizing"
+            : "tunnel-synchronizing"
+          : "synchronizing",
+        prepared,
+        session: opened,
+      });
       yield* opened.ready;
       return opened;
     }).pipe(
@@ -533,7 +619,12 @@ export const make = Effect.gen(function* () {
           error._tag === "ConnectionTransientError" &&
           error.reason === "transport",
         (transportError) =>
-          probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+          probeDirectBearerHandshakeFailure(
+            prepared,
+            directBearerToken!,
+            transportError,
+            mesh ? TUNNEL_DIAL_MS : ROUTE_CHECK_TIMEOUT_MS,
+          ),
       ),
     );
     return { prepared, session } satisfies RouteConnection;
@@ -647,19 +738,44 @@ export const make = Effect.gen(function* () {
       "connection.target.kind": target._tag,
       "connection.route.count": connectionRoutes(entry).length,
     });
-    yield* reportProgress({ stage: "preparing" });
+    const routes = routesForDial(entry, usesTunnel).filter(
+      (route) =>
+        options?.onlyRouteId === undefined ||
+        connectionRouteId(route.target) === options.onlyRouteId,
+    );
+    const soleRoute = routes.length === 1;
+    const dialBudget = tunnelDialBudget(options?.attempt ?? 1);
+    const privateFirst = routes.length > 0 && usesTunnel(routes[0]!);
+    if (!soleRoute) yield* reportProgress({ stage: privateFirst ? "tunnel" : "preparing" });
+    const reportTunnel = (stage: TunnelStage) => reportProgress({ stage });
     return yield* connectOverRoutes(
       entry,
+      routes,
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing", target: route.target });
-        // From before the address is checked, so that a renewed token does not outlive the check.
-        const network = networkChange;
-        // A failed route must not be blamed for time the next route's check spends.
-        const socket = yield* resolver
-          .prepare(routeEntry(entry, route))
-          .pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
         const address = routeHttpBaseUrl(route);
+        const probe = address === null ? undefined : probeTunnel(address);
+        const tunneled =
+          probe !== undefined && (yield* awaitTunnel(probe, reportTunnel, soleRoute)) !== false;
+        if (!tunneled) yield* reportProgress({ stage: "preparing", target: route.target });
+        // A renewed credential is valid for the network where the host was checked.
+        const network = networkChange;
+        const prepare = resolver.prepare(routeEntry(entry, route));
+        const started = tunneled ? yield* Clock.monotonicTimeNanos : 0n;
+        const socket = yield* tunneled
+          ? withinTunnelDial(
+              prepare.pipe(Effect.flatMap(ConnectionResolver.withTicket)),
+              dialBudget,
+            )
+          : prepare.pipe(Effect.tapError(() => reportProgress({ stage: "preparing" })));
+        // The native recheck has its own discovery deadline. Only auth and the upgrade share the dial budget.
+        const remainingMs = tunneled
+          ? dialBudget - Number(((yield* Clock.monotonicTimeNanos) - started) / 1_000_000n)
+          : dialBudget;
+        const readyRoute =
+          tunneled &&
+          probe !== undefined &&
+          (yield* awaitTunnel(probe, reportTunnel, soleRoute, true));
         const { prepared, session } =
           "withHeaders" in socket &&
           address !== null &&
@@ -668,7 +784,11 @@ export const make = Effect.gen(function* () {
           // There the socket with the ticket does not wait, so this one would be wasted.
           appState?.current() !== "background"
             ? yield* openWithHeadersOrTicket(reportProgress, address, network, socket)
-            : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
+            : yield* open(
+                reportProgress,
+                yield* ConnectionResolver.withTicket(socket),
+                readyRoute ? { route: readyRoute, remainingMs } : undefined,
+              );
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote
@@ -688,7 +808,11 @@ export const make = Effect.gen(function* () {
               Effect.forkScoped,
             );
         }
-        return { prepared, session } satisfies RouteConnection;
+        return {
+          prepared,
+          session,
+          ...(tunneled ? { tunneled: true as const } : {}),
+        } satisfies RouteConnection;
       }),
       routeOrder,
       options,
@@ -697,7 +821,8 @@ export const make = Effect.gen(function* () {
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
     preflightRoute(
-      sendsTokenInClear(connectionRoutes(entry), route)
+      sendsTokenInClear(connectionRoutes(entry), route) ||
+        borrowsTunnelCredential(entry, route, usesTunnel)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
       resolver
@@ -705,7 +830,7 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.flatMap(ConnectionResolver.withTicket)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, preflight, checkHost, usesTunnel });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

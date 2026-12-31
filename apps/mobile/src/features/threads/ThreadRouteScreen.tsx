@@ -73,6 +73,10 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  mobileThreadAccessory,
+  type MobileThreadAccessory,
+} from "@t3tools/client-runtime/side-thread";
 import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
@@ -121,6 +125,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import { inputLoopTurn } from "@t3tools/client-runtime/input-loop";
 import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
@@ -1519,6 +1524,7 @@ function ThreadRouteContent(
       connectionError: retryConnectionError,
       connectionState: routeConnectionState,
       connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      tunnel: routeEnvironmentRuntime?.tunnel,
     },
     m,
   );
@@ -1561,14 +1567,18 @@ function ThreadRouteContent(
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
-  const [activity, setActivity] = useState<{
+  const [activityChoice, setActivity] = useState<{
     thread: string | null;
-    kind: "side-chats" | "background";
+    kind: MobileThreadAccessory;
   } | null>(null);
+  const activity = mobileThreadAccessory(
+    activityChoice?.thread === routeThreadIdentity ? activityChoice.kind : null,
+    canShowSideChats,
+    canShowBackground,
+  );
   if (
-    activity &&
-    (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+    activityChoice &&
+    (activityChoice.thread !== routeThreadIdentity || activityChoice.kind !== activity)
   ) {
     setActivity(null);
   }
@@ -1584,11 +1594,12 @@ function ThreadRouteContent(
     setSeenRefusal(refusal);
     if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
   }
-  const hideActivity = () => setActivity(null);
-  const toggleActivity = (kind: "side-chats" | "background") =>
-    setActivity((current) =>
-      current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
+  const hideActivity = () =>
+    setActivity(
+      activity === "side-chats" ? { thread: routeThreadIdentity, kind: "collapsed" } : null,
     );
+  const toggleActivity = (kind: "side-chats" | "background") =>
+    activity === kind ? hideActivity() : setActivity({ thread: routeThreadIdentity, kind });
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
@@ -1606,7 +1617,7 @@ function ThreadRouteContent(
       id: "thread-side-chats",
       title: m(msg("Side chats")),
       icon: "bubble.left.and.bubble.right",
-      selected: activity?.kind === "side-chats",
+      selected: activity === "side-chats",
       onPress: () => toggleActivity("side-chats"),
     });
   }
@@ -1615,7 +1626,7 @@ function ThreadRouteContent(
       id: "thread-background-work",
       title: gt`Background work`,
       icon: "terminal",
-      selected: activity?.kind === "background",
+      selected: activity === "background",
       onPress: () => toggleActivity("background"),
     });
   }
@@ -1688,9 +1699,9 @@ function ThreadRouteContent(
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
-        sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
-        onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
-        onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
+        sideChats={activity === "side-chats" ? sideChats : pendingSideChats}
+        onCloseSideChats={activity === "side-chats" ? hideActivity : undefined}
+        onCloseBackground={activity === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}
@@ -1750,7 +1761,35 @@ function ThreadRouteContent(
         projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
         threadCwd={selectedThreadCwd}
         selectedThreadQueueCount={composer.selectedThreadQueueCount}
-        promptSuggestion={composer.promptSuggestion}
+        inputLoopSource={
+          composer.inputLoopSource && selectedThread
+            ? {
+                ...composer.inputLoopSource,
+                send: async (offer, stillCurrent) => {
+                  if (
+                    !stillCurrent() ||
+                    !readEnvironmentScope(
+                      selectedThread.environmentId,
+                      AuthOrchestrationOperateScope,
+                    )
+                  )
+                    return null;
+                  const messageId = MessageId.make(uuidv4());
+                  const result = await continueThreadRun({
+                    environmentId: selectedThread.environmentId,
+                    input: inputLoopTurn(offer, messageId, {
+                      threadId: selectedThread.id,
+                      creationSource: "mobile",
+                      runtimeMode: selectedThread.runtimeMode,
+                      interactionMode: "default",
+                      modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
+                    }),
+                  });
+                  return result._tag === "Success" ? messageId : null;
+                },
+              }
+            : null
+        }
         queuedMessages={
           selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"
             ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]

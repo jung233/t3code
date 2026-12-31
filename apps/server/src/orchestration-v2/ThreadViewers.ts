@@ -1,7 +1,9 @@
+import type { ReplyProgress } from "@t3tools/contracts/orchestrationV2";
 import type { HtmlPreviewTheme } from "@t3tools/contracts/preview";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -12,6 +14,9 @@ export class ThreadViewers extends Context.Service<
     readonly view: (threadId: string) => Effect.Effect<void, never, Scope.Scope>;
     readonly whenViewed: (threadId: string) => Effect.Effect<void>;
     readonly isViewed: (threadId: string) => boolean;
+    readonly publishReply: (threadId: string, progress: ReplyProgress) => void;
+    readonly finishReply: (threadId: string, providerTurnId: string) => void;
+    readonly watchReply: (threadId: string) => Stream.Stream<ReplyProgress>;
     readonly previewTheme: (threadId: string) => HtmlPreviewTheme | undefined;
     readonly watchPreviewTheme: (threadId: string, theme: HtmlPreviewTheme) => Stream.Stream<true>;
   }
@@ -21,6 +26,8 @@ export const layer = Layer.sync(ThreadViewers, () => {
   const viewers = new Map<string, number>();
   const waiting = new Map<string, Set<() => void>>();
   const previewThemes = new Map<string, Set<HtmlPreviewTheme>>();
+  const replies = new Map<string, ReplyProgress>();
+  const replyListeners = new Map<string, Set<(progress: ReplyProgress) => void>>();
   return ThreadViewers.of({
     view: Effect.fn("ThreadViewers.view")(function* (threadId: string) {
       yield* Effect.acquireRelease(
@@ -54,6 +61,35 @@ export const layer = Layer.sync(ThreadViewers, () => {
       }),
     ),
     isViewed: (threadId) => viewers.has(threadId),
+    publishReply(threadId, progress) {
+      replies.set(threadId, progress);
+      for (const send of replyListeners.get(threadId) ?? []) send(progress);
+    },
+    finishReply(threadId, providerTurnId) {
+      if (replies.get(threadId)?.providerTurnId === providerTurnId) replies.delete(threadId);
+    },
+    watchReply: (threadId) =>
+      Stream.callback<ReplyProgress>(
+        (queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const listeners =
+                replyListeners.get(threadId) ?? new Set<(progress: ReplyProgress) => void>();
+              const send = (sample: ReplyProgress) => Queue.offerUnsafe(queue, sample);
+              listeners.add(send);
+              replyListeners.set(threadId, listeners);
+              const latest = replies.get(threadId);
+              if (latest) send(latest);
+              return { listeners, send };
+            }),
+            ({ listeners, send }) =>
+              Effect.sync(() => {
+                listeners.delete(send);
+                if (listeners.size === 0) replyListeners.delete(threadId);
+              }),
+          ),
+        { bufferSize: 1, strategy: "sliding" },
+      ),
     previewTheme: (threadId) => [...(previewThemes.get(threadId) ?? [])].at(-1),
     // Once a viewer leaves, use the previous viewer's palette without persisting device settings.
     watchPreviewTheme: (threadId, theme) =>

@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
@@ -8,6 +9,7 @@ export interface ProviderTextDeltaUpdate {
   readonly itemId: string;
   readonly text: string;
   readonly completed: boolean;
+  readonly outputDelta?: { readonly firstAtMs: number; readonly lastAtMs: number } | undefined;
   readonly discarded?: true;
   readonly interrupted?: true;
 }
@@ -34,6 +36,14 @@ interface BufferedProviderText {
   readonly itemId: string;
   text: string;
   dirty: boolean;
+  firstAtMs?: number;
+  lastAtMs: number;
+}
+
+function outputDelta(message: BufferedProviderText | undefined, lastAtMs?: number) {
+  return message?.firstAtMs === undefined
+    ? undefined
+    : { firstAtMs: message.firstAtMs, lastAtMs: lastAtMs ?? message.lastAtMs };
 }
 
 function providerTextBufferKey(turnId: string, itemId: string): string {
@@ -74,6 +84,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               itemId: message.itemId,
               text: discarded ? "" : message.text,
               completed: options.completed,
+              outputDelta: discarded ? undefined : outputDelta(message),
               ...(discarded ? { discarded: true as const } : {}),
               ...(action === "interrupt" ? { interrupted: true as const } : {}),
             });
@@ -112,11 +123,15 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           ? Effect.void
           : Effect.uninterruptible(
               Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis;
                 const shouldSchedule = yield* flushLock.withPermit(
                   Effect.sync(() => {
                     const key = providerTextBufferKey(turnId, itemId);
                     const existing = buffered.get(key);
                     if (existing !== undefined) {
+                      if (existing.firstAtMs === undefined && delta.trimStart())
+                        existing.firstAtMs = now;
+                      existing.lastAtMs = now;
                       existing.text += delta;
                       existing.dirty = true;
                     } else {
@@ -125,6 +140,8 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         itemId,
                         text: delta,
                         dirty: true,
+                        ...(delta.trimStart() ? { firstAtMs: now } : {}),
+                        lastAtMs: now,
                       });
                     }
                     if (flushScheduled) return false;
@@ -148,7 +165,15 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
             const existing = buffered.get(key);
             const text = finalText !== undefined ? finalText : (existing?.text ?? "");
             if (emitEmpty || text.length > 0) {
-              yield* input.emit({ turnId, itemId, text, completed: true });
+              const lastAtMs =
+                existing && existing.text !== text ? yield* Clock.currentTimeMillis : undefined;
+              yield* input.emit({
+                turnId,
+                itemId,
+                text,
+                completed: true,
+                outputDelta: outputDelta(existing, lastAtMs),
+              });
             }
             buffered.delete(key);
             return text;
