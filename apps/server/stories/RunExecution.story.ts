@@ -435,9 +435,10 @@ describe("Spec: Run Execution", () => {
           Story.projection(t1, (p) => {
             const turn = p.providerTurns[0]!;
             assert.deepEqual(turn.replyTiming, {
+              requestedAtMs: DateTime.toEpochMillis(p.attempts[0]!.startedAt!),
               firstTextAtMs: DateTime.toEpochMillis(p.attempts[0]!.startedAt!) + 1_000,
               activeMs: 1_000,
-              estimatedTokens: 20,
+              estimatedTokens: 22,
             });
           }),
         );

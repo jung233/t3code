@@ -71,8 +71,8 @@ The loop stops at the limit, when you leave the conversation or the app, when th
 Since [Raymond 0.6 on Nightly 6820](https://github.com/jung233/t3code/releases/tag/v0.1.19-nightly.20261226.6820-raymond-branch-0.6), reply speed appears beside the model picker on desktop and above the message box on Android. In a narrow browser window, tap the ring or speedometer to see the details.
 
 - **Context window.** Hover over or tap the ring beside the model to see how much context the conversation uses, such as `50% used · 249k of 502k tokens`. A dashed ring means the agent reported only the number of tokens used.
-- **First token.** The timer starts when the latest request begins running and stops at the first visible reply text. It updates even when T3 Code displays replies a paragraph at a time.
-- **Output speed.** TPS updates as the reply streams and stays on the latest turn when it finishes. It counts time spent generating text and skips gaps between replies for tools. `≈` marks a text estimate. A complete token count for a single reply replaces the estimate after subtracting reported reasoning tokens.
+- **First token (TTFT).** The timer runs from the host sending the latest request to the first meaningful reasoning, reply, plan or tool input. Paragraph buffering leaves this measurement unchanged.
+- **Output speed (TPS).** T3 Code divides output tokens by the combined generation time for the turn, excluding tool waits. The rate updates as output arrives and stays on the latest turn. `≈` marks an estimate until matching token counts arrive.
 
 T3 Code calculates these metrics locally from messages, timestamps and usage reports that agents already send through [ACP](./docs/user/providers-acp.md) or their supported integrations. Antigravity (AGY) uses its existing ACP session.
 

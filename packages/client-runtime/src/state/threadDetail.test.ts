@@ -734,7 +734,7 @@ describe("derived thread state through a streamed message", () => {
       updatedAt: completedAt,
     });
     registry.set(stateAtom, state(live));
-    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 20, estimated: true });
+    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 20.5, estimated: true });
     const done: OrchestrationV2ThreadProjection = {
       ...replaceItem(live, {
         ...reply,
@@ -762,7 +762,7 @@ describe("derived thread state through a streamed message", () => {
       ],
     };
     registry.set(stateAtom, state(done));
-    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 30, estimated: false });
+    expect(registry.get(speed)).toEqual({ firstTextMs: 1000, tps: 30.5, estimated: false });
     registry.set(stateAtom, state({ ...done, runs: [{ ...run, status: "rolled_back" }] }));
     expect(registry.get(speed)).toBeNull();
     registry.set(stateAtom, state(replaceItem(projection, { ...reply, text: " " })));
@@ -807,6 +807,11 @@ describe("derived thread state through a streamed message", () => {
     try {
       registry.set(
         stateAtom,
+        state({ ...next, providerTurns: done.providerTurns }, { status: "live" }),
+      );
+      expect(registry.get(speed)).toBeNull();
+      registry.set(
+        stateAtom,
         state(next, {
           status: "live",
           replyProgress: { ...sample, providerTurnId },
@@ -814,6 +819,14 @@ describe("derived thread state through a streamed message", () => {
       );
       vi.advanceTimersByTime(500);
       expect(registry.get(speed)).toMatchObject({ waiting: true, firstTextMs: 500, tps: null });
+      registry.set(
+        stateAtom,
+        state(next, {
+          status: "live",
+          replyProgress: { ...sample, requestedAtMs: start + 400, timing: null },
+        }),
+      );
+      expect(registry.get(speed)).toMatchObject({ waiting: true, firstTextMs: 100, tps: null });
       registry.set(stateAtom, state(next, { status: "live", replyProgress: sample }));
       vi.advanceTimersByTime(1000);
       expect(registry.get(speed)).toEqual({ firstTextMs: 700, tps: null, estimated: true });
@@ -844,6 +857,30 @@ describe("derived thread state through a streamed message", () => {
         ),
       );
       expect(registry.get(speed)).toEqual({ firstTextMs: 700, tps: 24, estimated: true });
+      const measured = {
+        ...timing,
+        requestedAtMs: start + 400,
+        activeMs: 3000,
+        estimatedTokens: 28,
+        outputTokens: 60,
+        hasReasoning: true as const,
+      };
+      registry.set(
+        stateAtom,
+        state(next, {
+          status: "live",
+          replyProgress: { ...sample, timing: measured },
+        }),
+      );
+      expect(registry.get(speed)).toEqual({ firstTextMs: 300, tps: 20, estimated: false });
+      registry.set(
+        stateAtom,
+        state({
+          ...next,
+          providerTurns: [...done.providerTurns, { ...final, replyTiming: measured }],
+        }),
+      );
+      expect(registry.get(speed)).toEqual({ firstTextMs: 300, tps: 20, estimated: false });
       const continuation = {
         ...nextTurn,
         id: ProviderTurnId.make("continuation"),
@@ -851,7 +888,7 @@ describe("derived thread state through a streamed message", () => {
         startedAt: DateTime.makeUnsafe(start + 5_000),
         replyTiming: { ...timing, firstTextAtMs: start + 5_400 },
       };
-      registry.set(stateAtom, state({ ...next, providerTurns: [final, continuation] }));
+      registry.set(stateAtom, state({ ...next, providerTurns: [continuation, final] }));
       expect(registry.get(speed)).toMatchObject({ firstTextMs: 400, tps: null });
     } finally {
       registry.dispose();

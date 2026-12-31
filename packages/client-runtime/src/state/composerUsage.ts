@@ -111,21 +111,17 @@ function replySource(projection: Projection) {
       entry.status !== "superseded",
   );
   if (!attempt) return null;
-  const turn = projection.providerTurns.findLast(
-    (entry) => entry.providerThreadId === activeId && entry.runAttemptId === attempt.id,
-  );
+  let turn: Projection["providerTurns"][number] | undefined;
+  let continuation = false;
+  for (const entry of projection.providerTurns) {
+    if (entry.providerThreadId !== activeId || entry.runAttemptId !== attempt.id) continue;
+    if (turn) continuation = true;
+    if (!turn || entry.ordinal > turn.ordinal) turn = entry;
+  }
   if (turn?.promptDropped || turn?.turnTokenUsage?.localCommand) return null;
-  // Use the host clock for the initial request. Provider continuations share its attempt.
-  const continuation =
-    turn &&
-    projection.providerTurns.some(
-      (other) =>
-        other.runAttemptId === attempt.id &&
-        other.providerThreadId === activeId &&
-        other.ordinal < turn.ordinal,
-    );
+  // Older servers lack a dispatch timestamp. Continuations share a run attempt.
   const start = DateTime.toEpochMillis(
-    (continuation && turn.startedAt ? turn.startedAt : attempt.startedAt) ?? run.startedAt,
+    (continuation && turn?.startedAt ? turn.startedAt : attempt.startedAt) ?? run.startedAt,
   );
   const running =
     run.status === "running" &&
@@ -139,23 +135,25 @@ function speedFromTiming(
   start: number,
   turn: Projection["providerTurns"][number],
 ): ReplySpeed | null {
-  const firstTextMs = timing.firstTextAtMs - start;
+  const firstTextMs = timing.firstTextAtMs - (timing.requestedAtMs ?? start);
   if (firstTextMs < 0) return null;
   const usage = turn.turnTokenUsage;
-  // A whole-turn count can include tool arguments, plans or multiple model calls.
-  const reported =
+  // Legacy host snapshots measured visible text only.
+  const legacy =
+    timing.requestedAtMs === undefined &&
     timing.singleReply &&
     turn.status === "completed" &&
     usage?.usageStatus === "complete" &&
     (!timing.hasReasoning || usage.reasoningTokens !== undefined)
       ? usage.outputTokens - (usage.reasoningTokens ?? 0)
       : 0;
+  const reported = timing.outputTokens ?? legacy;
   const estimated = reported <= 0;
-  const tokens = estimated ? timing.estimatedTokens : reported - 1;
+  const tokens = estimated ? timing.estimatedTokens : reported;
   return {
     firstTextMs,
     tps:
-      tokens > 0 && timing.activeMs >= 100
+      tokens > 0 && timing.activeMs > 0
         ? Math.round((tokens * 10_000) / timing.activeMs) / 10
         : null,
     estimated,
@@ -181,11 +179,12 @@ export function makeReplySpeedSelector() {
     }
     if (!projection || !source) return null;
     const { start, turn, running } = source;
-    const waiting = running ? { waitingSince: start } : null;
-    if (!turn) return waiting;
+    const sample = turn && progress?.providerTurnId === turn.id ? progress : undefined;
+    const waiting = running ? { waitingSince: sample?.requestedAtMs ?? start } : null;
+    if (!turn) return null;
     if (turn.replyTiming) return speedFromTiming(turn.replyTiming, start, turn);
-    if (progress?.providerTurnId === turn.id) {
-      return progress.timing ? speedFromTiming(progress.timing, start, turn) : waiting;
+    if (sample && running) {
+      return sample.timing ? speedFromTiming(sample.timing, start, turn) : waiting;
     }
     // Older hosts and stored turns have only timeline timestamps. Read the current row on a delta.
     if (changed) {
@@ -198,13 +197,13 @@ export function makeReplySpeedSelector() {
         )
           continue;
         history.observe(item, "history");
-        if (item.type === "assistant_message" && item.streaming) lastIndex = i;
+        if ("streaming" in item && item.streaming) lastIndex = i;
       }
     } else {
       const item = projection.turnItems[lastIndex];
       if (item?.providerTurnId === turn.id) history.observe(item, "history");
     }
-    const timing = history.snapshot();
+    const timing = history.snapshot(turn.status === "completed" ? turn.turnTokenUsage : undefined);
     return timing ? speedFromTiming(timing, start, turn) : waiting;
   };
 }

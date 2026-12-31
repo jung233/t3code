@@ -7183,7 +7183,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const h = yield* makeClaudeHarness();
       yield* h.startTurn("Write two paragraphs");
       yield* h.claude.emitAll([
-        F.streamDelta({ type: "message_start", message: { id: "text-message" } }),
+        F.streamDelta({
+          type: "message_start",
+          message: { id: "text-message", usage: { input_tokens: 120, output_tokens: 1 } },
+        }),
         F.streamDelta({
           type: "content_block_start",
           index: 0,
@@ -7201,6 +7204,12 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         }),
         F.streamDelta({ type: "content_block_stop", index: 0 }),
         F.assistantText("First paragraph.\n\nSecond paragraph.", { messageId: "text-message" }),
+        F.streamDelta({ type: "message_delta", delta: {}, usage: { output_tokens: 4 } }),
+        F.streamDelta({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn" },
+          usage: { output_tokens: 9 },
+        }),
         F.result({ result: "" }),
       ]);
       yield* h.awaitTerminal(1);
@@ -7213,6 +7222,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       );
       assert.equal(replies.at(-1)?.text, "First paragraph.\n\nSecond paragraph.");
       assert.equal(replies.at(-1)?.status, "completed");
+      assert.deepEqual(
+        h.harness.eventsOf("provider_turn.updated").flatMap((event) => event.responseUsage ?? []),
+        [{ outputTokens: 9 }],
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

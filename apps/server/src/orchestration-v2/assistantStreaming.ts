@@ -5,6 +5,7 @@ import type {
   ReplyTiming,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeReplyTiming } from "@t3tools/shared/replyTiming";
 
@@ -237,21 +238,36 @@ function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
   return BROWSER_COMPLETE_START.startsWith(line) || PARTIAL_BROWSER_COMPLETE_PATTERN.test(line);
 }
 
-/** Sample the adapter stream before the display filter holds paragraphs or a whole turn. */
+/** Sample root events before the commit queue merges snapshots and the display filter holds text. */
 export function makeReplyProgress(
-  attempt: Pick<OrchestrationV2RunAttempt, "id" | "providerThreadId">,
+  attempt: Pick<OrchestrationV2RunAttempt, "id" | "providerThreadId" | "runId">,
   publish: (sample: ReplyProgress) => void,
   finish: (providerTurnId: ProviderTurnId) => void,
 ) {
   let id: ProviderTurnId | undefined;
+  let ordinal = -1;
+  let dispatchedAt: number | undefined;
   let timing: ReturnType<typeof makeReplyTiming> | undefined;
   let finalTiming: ReplyTiming | null = null;
+  const terminalSamples = new WeakMap<ProviderAdapter.ProviderAdapterEvent, ReplyTiming>();
   let nextUpdate = 0;
   let dirty = false;
-  const snapshot = (turnId: ProviderTurnId) => (turnId === id ? finalTiming : null);
-  const close = () => {
+  const flush = (now: number, immediate = false) => {
+    if (!id || !timing || dispatchedAt === undefined || !dirty || (!immediate && now < nextUpdate))
+      return;
+    publish({
+      kind: "reply-progress",
+      providerTurnId: id,
+      requestedAtMs: dispatchedAt,
+      timing: timing.snapshot(),
+    });
+    dirty = false;
+    nextUpdate = now + 250;
+  };
+  const close = (usage?: TurnTokenUsage) => {
     if (!id || !timing) return;
-    finalTiming = timing.snapshot();
+    finalTiming = timing.snapshot(usage);
+    dirty = false;
     timing = undefined;
     finish(id);
   };
@@ -265,38 +281,65 @@ export function makeReplyProgress(
         return event;
       if (turn.status !== "running" && turn.status !== "pending") {
         if (turn.id !== id) return event;
-        close();
-        const replyTiming = snapshot(turn.id);
-        return replyTiming ? { ...event, providerTurn: { ...turn, replyTiming } } : event;
+        close(turn.status === "completed" ? turn.turnTokenUsage : undefined);
+        return finalTiming
+          ? { ...event, providerTurn: { ...turn, replyTiming: finalTiming } }
+          : event;
       }
       if (turn.id !== id) {
+        if (turn.ordinal <= ordinal) return event;
+        const requestedAtMs = id === undefined ? (dispatchedAt ?? now) : now;
         close();
         id = turn.id;
-        timing = makeReplyTiming();
+        ordinal = turn.ordinal;
+        dispatchedAt = requestedAtMs;
+        timing = makeReplyTiming(requestedAtMs);
         finalTiming = null;
         nextUpdate = 0;
         dirty = false;
+        publish({ kind: "reply-progress", providerTurnId: id, requestedAtMs, timing: null });
+      }
+      if (
+        event.responseUsage &&
+        timing?.recordResponse(
+          event.responseUsage.outputTokens,
+          event.responseUsage.reasoningTokens,
+        )
+      ) {
+        dirty = true;
+        flush(now, true);
       }
     }
-    if (event.type === "turn.terminal" && event.providerTurnId === id) close();
+    if (event.type === "turn.terminal" && event.providerTurnId === id) {
+      close();
+      if (finalTiming) terminalSamples.set(event, finalTiming);
+    }
     if (
       event.type !== "turn_item.updated" ||
       !timing ||
       !id ||
-      event.turnItem.providerTurnId !== id
+      event.turnItem.providerTurnId !== id ||
+      event.turnItem.runId !== attempt.runId ||
+      (event.turnItem.providerThreadId !== null &&
+        event.turnItem.providerThreadId !== attempt.providerThreadId)
     )
       return event;
     const item = event.turnItem;
     if (item.type === "assistant_message" && isBrowserComplete(item)) return event;
-    if (timing.observe(item, "provider")) dirty = true;
-    if (dirty && item.type === "assistant_message" && (!item.streaming || now >= nextUpdate)) {
-      publish({ kind: "reply-progress", providerTurnId: id, timing: timing.snapshot() });
-      dirty = false;
-      nextUpdate = now + 250;
-    }
+    if (timing.observe(item, now, event.outputDelta)) dirty = true;
+    flush(now, !("streaming" in item) || !item.streaming);
     return event;
   }
-  return { sample, close, snapshot };
+  return {
+    start(now: number) {
+      dispatchedAt = now;
+    },
+    sample,
+    close,
+    flush,
+    dueAt: () => (dirty ? nextUpdate : Infinity),
+    snapshot: (event: ProviderAdapter.ProviderAdapterEvent) => terminalSamples.get(event) ?? null,
+  };
 }
 
 /**

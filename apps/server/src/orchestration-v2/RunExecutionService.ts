@@ -31,6 +31,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -2082,9 +2083,10 @@ export const layer: Layer.Layer<
         // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
         // A finished reply records its images' sizes once, so clients reserve their space on
         // first render instead of resizing rows as each asset URL arrives.
-        const withMessageMediaSizes = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterEvent,
+        const prepareProviderEvent = Effect.fnUntraced(function* (
+          incoming: ProviderAdapter.ProviderAdapterEvent,
         ) {
+          const event = replyProgress.sample(incoming, yield* Clock.currentTimeMillis);
           if (
             event.type === "message.updated" &&
             event.message.role === "assistant" &&
@@ -2276,7 +2278,7 @@ export const layer: Layer.Layer<
             nodeId: input.rootNode.id,
             event: deliveredEvent,
             ...(event.type === "turn.terminal"
-              ? { replyTiming: replyProgress.snapshot(event.providerTurnId) }
+              ? { replyTiming: replyProgress.snapshot(event) }
               : {}),
             ...(observedAt === null ? {} : { observedAt }),
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
@@ -2363,7 +2365,11 @@ export const layer: Layer.Layer<
             }
           | undefined;
         const scheduleIdleFlush = Effect.suspend(() => {
-          const at = Math.min(assistantStreaming.nextIdleFlushAt() ?? Infinity, usage.dueAt());
+          const at = Math.min(
+            assistantStreaming.nextIdleFlushAt() ?? Infinity,
+            usage.dueAt(),
+            replyProgress.dueAt(),
+          );
           const watchesUsage = usage.dueAt() !== Infinity;
           if (
             idleFlushClosed ||
@@ -2412,6 +2418,7 @@ export const layer: Layer.Layer<
           if (idleFlushWake) yield* Fiber.interrupt(idleFlushWake.fiber);
           idleFlushWake = undefined;
           if (idleFlushClosed) return;
+          replyProgress.flush(now);
           const pending =
             wokeAt === "view" || viewers.isViewed(input.run.threadId)
               ? usage.finish()
@@ -2431,7 +2438,7 @@ export const layer: Layer.Layer<
           yield* scheduleIdleFlush;
         });
         const ingestEvent = Effect.fnUntraced(function* ({
-          event: incoming,
+          event,
           accepted,
         }: {
           event: ProviderAdapter.ProviderAdapterEvent;
@@ -2439,7 +2446,6 @@ export const layer: Layer.Layer<
         }) {
           if (!accepted) return;
           const now = DateTime.toEpochMillis(yield* DateTime.now);
-          const event = replyProgress.sample(incoming, now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             const endedTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2618,7 +2624,7 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
-              Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapEffect(prepareProviderEvent),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -3074,6 +3080,7 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
+        replyProgress.start(yield* Clock.currentTimeMillis);
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>

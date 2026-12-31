@@ -1598,11 +1598,14 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
-/** Host measurements of visible assistant text, taken before paragraph buffering. */
+/** Host measurements before batching. firstTextAtMs is the first substantive model output. */
 const ReplyTiming = Schema.Struct({
+  requestedAtMs: Schema.optionalKey(NonNegativeInt),
   firstTextAtMs: NonNegativeInt,
   activeMs: NonNegativeInt,
   estimatedTokens: NonNegativeInt,
+  /** Provider output covering the same decoding intervals as activeMs. */
+  outputTokens: Schema.optionalKey(NonNegativeInt),
   singleReply: Schema.optionalKey(Schema.Literal(true)),
   hasReasoning: Schema.optionalKey(Schema.Literal(true)),
 });
@@ -5141,6 +5144,7 @@ export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStream
 const ReplyProgress = Schema.Struct({
   kind: Schema.Literal("reply-progress"),
   providerTurnId: ProviderTurnId,
+  requestedAtMs: Schema.optionalKey(NonNegativeInt),
   timing: Schema.NullOr(ReplyTiming),
 });
 export type ReplyProgress = typeof ReplyProgress.Type;
