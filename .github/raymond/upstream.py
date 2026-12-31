@@ -36,16 +36,16 @@ def check_privacy():
     sp.run(["python3", ".github/raymond/privacy.py"], check=True)
 
 
-def keep_telemetry_deletions():
+def keep_branch_deletions():
     """Resolve only files present in the merge base and upstream, deleted on meshdesk."""
     stages = {}
-    for row in git("ls-files", "--unmerged", "--", *REMOVED_TELEMETRY).splitlines():
+    for row in git("ls-files", "--unmerged", "--", *AUTOMATION, *REMOVED_TELEMETRY).splitlines():
         metadata, path = row.split("\t", 1)
         stages.setdefault(path, set()).add(metadata.split()[2])
-    deleted = [path for path in REMOVED_TELEMETRY if stages.get(path) == {"1", "3"}]
+    deleted = [path for path, entries in stages.items() if entries == {"1", "3"}]
     if deleted:
         git("rm", "--quiet", "--", *deleted)
-        print("Kept fork telemetry deletions:", ", ".join(deleted), flush=True)
+        print("Kept fork deletions:", ", ".join(deleted), flush=True)
 
 
 def ensure_merged(target):
@@ -54,9 +54,9 @@ def ensure_merged(target):
         merge = sp.run(["git", "merge", "--no-ff", "--no-commit", target])
         if merge.returncode and not git("ls-files", "-u"):
             merge.check_returncode()
-        git("restore", "--source=HEAD", "--staged", "--worktree", "--", *AUTOMATION)
         if merge.returncode:
-            keep_telemetry_deletions()
+            keep_branch_deletions()
+        git("restore", "--source=HEAD", "--staged", "--worktree", "--", *AUTOMATION)
         conflicts = git("diff", "--name-only", "--diff-filter=U")
         if conflicts:
             raise RuntimeError(f"Resolve upstream conflicts on meshdesk:\n{conflicts}")

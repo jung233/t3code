@@ -59,15 +59,18 @@ class ReleaseSource(unittest.TestCase):
         git("config", "user.name", "Release test")
         git("config", "user.email", "test@example.invalid")
         git("remote", "add", "origin", str(self.fork))
+        self.removed_workflow = ".github/workflows/sign-audio-cpp.yml"
         self.commit({"official.txt": "base", ".github/workflows/ci.yml": "base",
+                     self.removed_workflow: "base signing",
                      SOURCE_MAP: "base", TASK_ANALYTICS: "base analytics"})
         git("switch", "-qc", "meshdesk")
-        git("rm", "-q", "--", SOURCE_MAP, TASK_ANALYTICS)
+        git("rm", "-q", "--", SOURCE_MAP, TASK_ANALYTICS, self.removed_workflow)
         self.before = self.commit({"feature.txt": "fork", ".github/workflows/ci.yml": "fork",
                                    ".github/raymond/version.txt": "fork"})
         git("push", "-q", "origin", "meshdesk")
         git("switch", "-q", "main")
         self.target = self.commit({"official.txt": "released", ".github/workflows/ci.yml": "upstream",
+                                   self.removed_workflow: "new signing",
                                    SOURCE_MAP: "released parser", TASK_ANALYTICS: "released analytics"})
         git("tag", "-a", TAG, "-m", "Official release")
         self.later = self.commit({"official.txt": "after the release", SOURCE_MAP: "newer parser",
@@ -87,7 +90,7 @@ class ReleaseSource(unittest.TestCase):
         self.assertEqual(git("show", source + ":.github/workflows/ci.yml"), "fork")
         for revision in (branch, source):
             self.assertEqual(git("ls-tree", "-r", "--name-only", revision, "--",
-                                 SOURCE_MAP, TASK_ANALYTICS), "")
+                                 SOURCE_MAP, TASK_ANALYTICS, self.removed_workflow), "")
         return source, branch
 
     def test_release_between_syncs_merges_exact_tag_once(self):
