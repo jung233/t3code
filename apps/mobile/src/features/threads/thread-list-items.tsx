@@ -1640,16 +1640,24 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
-  const statusEntry = rowStatus && tunnel && (status === "connecting" || status === "reconnecting")
-    ? {
-        ...rowStatus,
-        label: tunnel === "checking" ? msg("Checking connection…")
-          : tunnel === "localConnecting" ? msg("Local network, T3 connecting…")
-          : tunnel === "login" ? msg("Sign in to Tailscale")
-          : tunnel === "syncing" ? msg("Syncing T3…")
-          : tunnel === "retrying" ? msg("Retrying T3…") : msg("Tunnel established, T3 connecting…"),
-      }
-    : rowStatus;
+  const statusEntry =
+    rowStatus && tunnel && (status === "connecting" || status === "reconnecting")
+      ? {
+          ...rowStatus,
+          label:
+            tunnel === "checking"
+              ? msg("Checking connection…")
+              : tunnel === "localConnecting"
+                ? msg("Local network, T3 connecting…")
+                : tunnel === "login"
+                  ? msg("Sign in to Tailscale")
+                  : tunnel === "syncing"
+                    ? msg("Syncing T3…")
+                    : tunnel === "retrying"
+                      ? msg("Retrying T3…")
+                      : msg("Tunnel established, T3 connecting…"),
+        }
+      : rowStatus;
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),

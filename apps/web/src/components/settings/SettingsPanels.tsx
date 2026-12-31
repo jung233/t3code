@@ -906,7 +906,8 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection {...subsection("notifications")}>
         <NotificationSettings />
-        {typeof window !== "undefined" && window.desktopBridge?.getClientPlatform?.() === "win32" ? (
+        {typeof window !== "undefined" &&
+        window.desktopBridge?.getClientPlatform?.() === "win32" ? (
           <SettingsRow
             {...setting("notifications-wake-display")}
             description={gt`When off, T3 Code holds thread alerts and sounds while the display sleeps. Unread alerts appear when the display turns on.`}

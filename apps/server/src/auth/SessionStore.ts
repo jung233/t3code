@@ -751,9 +751,10 @@ const make = Effect.gen(function* () {
     function* (input) {
       const binding = yield* MeshGrant.Current;
       const sessionId = AuthSessionId.make(
-        binding + (yield* random
-          .uuidV4()
-          .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })))),
+        binding +
+          (yield* random
+            .uuidV4()
+            .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })))),
       );
       const issuedAt = yield* DateTime.now;
       const expiresAt = DateTime.add(issuedAt, {

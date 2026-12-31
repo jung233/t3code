@@ -317,7 +317,12 @@ const startLocalBackend = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
   if (meshAllowed && !settings.wslOnly && environment.platform === "win32") {
-    MeshHost.initialize(environment.stateDir, environment.resourcesPath, backendPort, backendConfig.tailscaleServeEnabled);
+    MeshHost.initialize(
+      environment.stateDir,
+      environment.resourcesPath,
+      backendPort,
+      backendConfig.tailscaleServeEnabled,
+    );
     yield* Effect.addFinalizer(() => Effect.promise(MeshHost.shutdown));
   }
   yield* logBootstrapInfo("bootstrap backend start requested");

@@ -141,7 +141,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   onDisplayPowerChange: (listener) => {
     displayListeners.add(listener);
     if (displayAwake !== undefined) listener(displayAwake);
-    return () => { displayListeners.delete(listener); };
+    return () => {
+      displayListeners.delete(listener);
+    };
   },
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
   setNotificationBadge: (badge) =>

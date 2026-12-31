@@ -519,18 +519,24 @@ export const MeshStatus = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
   loginUrl: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
-  lan: Schema.optionalKey(Schema.Array(Schema.Struct({
-    ip: Schema.String,
-    enabled: Schema.Boolean,
-    listening: Schema.Boolean,
-  }))),
-  peers: Schema.Array(Schema.Struct({
-    id: Schema.String,
-    name: Schema.String,
-    code: Schema.String,
-    allowed: Schema.Boolean,
-    sessionPrefix: Schema.optionalKey(Schema.String),
-  })),
+  lan: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ip: Schema.String,
+        enabled: Schema.Boolean,
+        listening: Schema.Boolean,
+      }),
+    ),
+  ),
+  peers: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      code: Schema.String,
+      allowed: Schema.Boolean,
+      sessionPrefix: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 export type MeshStatus = typeof MeshStatus.Type;
 

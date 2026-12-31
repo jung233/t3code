@@ -20,7 +20,11 @@ const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 const androidVersionCode = Number(repoEnv.T3CODE_MOBILE_BUILD_CODE ?? "3");
-if (!Number.isSafeInteger(androidVersionCode) || androidVersionCode < 3 || androidVersionCode > 2100000000) {
+if (
+  !Number.isSafeInteger(androidVersionCode) ||
+  androidVersionCode < 3 ||
+  androidVersionCode > 2100000000
+) {
   throw new Error("Invalid Android build number");
 }
 

@@ -113,9 +113,7 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
 }
 
 export function desktopDownloadPage(channel: "latest" | "nightly"): string {
-  return channel === "nightly"
-    ? CLI_RELEASES_PAGE_URL
-    : CLI_RELEASES_PAGE_URL + "/latest";
+  return channel === "nightly" ? CLI_RELEASES_PAGE_URL : CLI_RELEASES_PAGE_URL + "/latest";
 }
 
 /**
