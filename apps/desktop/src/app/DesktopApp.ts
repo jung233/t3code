@@ -312,11 +312,14 @@ const startLocalBackend = Effect.gen(function* () {
     yield* desktopWindow.showConnectingSplash;
   }
   yield* primaryBackend.start;
-  const meshAllowed = yield* (yield* MeshManagedPolicy.DesktopManagedPolicy).read.pipe(
-    Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
-    Effect.orElseSucceed(() => false),
-  );
-  if (meshAllowed && !settings.wslOnly && environment.platform === "win32") {
+  const meshAllowed =
+    environment.platform === "win32" &&
+    !settings.wslOnly &&
+    (yield* (yield* MeshManagedPolicy.DesktopManagedPolicy).read.pipe(
+      Effect.map((found) => found?.document.limits?.clients?.includes("remote") ?? true),
+      Effect.orElseSucceed(() => false),
+    ));
+  if (meshAllowed) {
     MeshHost.initialize(
       environment.stateDir,
       environment.resourcesPath,
